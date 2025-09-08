@@ -120,3 +120,10 @@ async def test_notification_dedupe_constraint(session: AsyncSession) -> None:
     with pytest.raises(IntegrityError):
         await session.flush()
     await session.rollback()
+
+
+async def test_push_row_same_key_does_not_conflict_with_in_app(session: AsyncSession) -> None:
+    t = await _ticket(session)
+    session.add(_notif(t.id, NotificationChannel.IN_APP))
+    session.add(_notif(t.id, NotificationChannel.PUSH))
+    await session.flush()
