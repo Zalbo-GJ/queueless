@@ -127,3 +127,26 @@ async def test_push_row_same_key_does_not_conflict_with_in_app(session: AsyncSes
     session.add(_notif(t.id, NotificationChannel.IN_APP))
     session.add(_notif(t.id, NotificationChannel.PUSH))
     await session.flush()
+
+
+async def test_push_rows_null_subscription_do_not_conflict(session: AsyncSession) -> None:
+    t = await _ticket(session)
+    subs = [
+        PushSubscription(ticket_id=t.id, endpoint=f"https://e/{i}", p256dh="p", auth="a")
+        for i in range(2)
+    ]
+    session.add_all(subs)
+    await session.flush()
+    for s in subs:
+        session.add(_notif(t.id, NotificationChannel.PUSH, s.id))
+    await session.flush()
+    # deleting both subscriptions nulls both FKs; must not violate dedupe
+    for s in subs:
+        await session.delete(s)
+    await session.flush()
+    rows = (
+        await session.execute(
+            text("SELECT count(*) FROM notifications WHERE push_subscription_id IS NULL")
+        )
+    ).scalar_one()
+    assert rows == 2
