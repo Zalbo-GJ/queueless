@@ -99,3 +99,14 @@ def test_scaled_now() -> None:
     fixed.advance(60)
     assert scaled.now() == datetime(2026, 11, 20, 10, 10, tzinfo=UTC)
     assert scaled.scale == 10
+
+
+def test_business_clock_resolution() -> None:
+    fixed = FixedClock(REAL_ANCHOR)
+    plain = Business(settings=dict(DEFAULT_SETTINGS))
+    assert business_clock(fixed, plain) is fixed
+    sb = Business(settings={**DEFAULT_SETTINGS, "sim": sim_settings(10, REAL_ANCHOR, SIM_ANCHOR)})
+    clock = business_clock(fixed, sb)
+    assert isinstance(clock, ScaledClock) and clock.now() == SIM_ANCHOR
+    fixed.advance(6)
+    assert clock.now() == SIM_ANCHOR + timedelta(seconds=60)
