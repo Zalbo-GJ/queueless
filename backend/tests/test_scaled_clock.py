@@ -121,3 +121,10 @@ def test_sim_settings_shape() -> None:
         "generation": 0,
         "taken_over": [],
     }
+
+
+def test_real_seconds() -> None:
+    fixed = FixedClock(REAL_ANCHOR)
+    scaled = ScaledClock(fixed, REAL_ANCHOR, SIM_ANCHOR, 10)
+    assert real_seconds(scaled, 180) == 18.0
+    assert real_seconds(FixedClock(REAL_ANCHOR), 180) == 180
