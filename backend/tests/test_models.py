@@ -43,3 +43,70 @@ def test_migration_matches_models(postgres_url: str, monkeypatch: pytest.MonkeyP
     cfg.set_main_option("script_location", str(BACKEND / "alembic"))
     command.upgrade(cfg, "head")
     command.check(cfg)  # raises if models and migration differ
+
+
+async def test_ticket_token_unique(session: AsyncSession) -> None:
+    biz = Business(slug="b", name="B", timezone="UTC", opening_hours={}, settings={})
+    session.add(biz)
+    await session.flush()
+    svc = Service(business_id=biz.id, name="S", prefix="A", default_duration_s=300)
+    queue = Queue(business_id=biz.id, date=date(2026, 11, 23))
+    session.add_all([svc, queue])
+    await session.flush()
+
+    def make(number: int) -> Ticket:
+        now = datetime(2026, 11, 23, 10, 0, tzinfo=UTC)
+        return Ticket(
+            id=uuid.uuid4(),
+            queue_id=queue.id,
+            service_id=svc.id,
+            number=number,
+            display_code=f"A-{number:03d}",
+            token="same-token",
+            customer_name="N",
+            status="waiting",
+            position_key=float(number),
+            joined_at=now,
+        )
+
+    session.add(make(1))
+    await session.flush()
+    session.add(make(2))
+    with pytest.raises(IntegrityError):
+        await session.flush()
+    await session.rollback()
+
+
+async def _ticket(session: AsyncSession) -> Ticket:
+    biz = Business(slug="nb", name="B", timezone="UTC", opening_hours={}, settings={})
+    session.add(biz)
+    await session.flush()
+    svc = Service(business_id=biz.id, name="S", prefix="A", default_duration_s=300)
+    queue = Queue(business_id=biz.id, date=date(2026, 11, 23))
+    session.add_all([svc, queue])
+    await session.flush()
+    t = Ticket(
+        queue_id=queue.id,
+        service_id=svc.id,
+        number=1,
+        display_code="A-001",
+        token="tok-n",
+        customer_name="N",
+        position_key=1.0,
+        joined_at=datetime(2026, 11, 23, 10, 0, tzinfo=UTC),
+    )
+    session.add(t)
+    await session.flush()
+    return t
+
+
+def _notif(ticket_id, channel, sub_id=None, key="joined") -> Notification:
+    return Notification(
+        ticket_id=ticket_id,
+        kind=NotificationKind.JOINED,
+        channel=channel,
+        status=NotificationStatus.PENDING,
+        dedupe_key=key,
+        text="hi",
+        push_subscription_id=sub_id,
+    )
