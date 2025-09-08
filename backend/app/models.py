@@ -161,3 +161,74 @@ class Counter(Base):
         default=None,
     )
     created_at: Mapped[datetime] = _created_at()
+
+
+class CounterService(Base):
+    __tablename__ = "counter_services"
+
+    counter_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("counters.id", ondelete="CASCADE"), primary_key=True
+    )
+    service_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("services.id", ondelete="CASCADE"), primary_key=True
+    )
+
+
+class Queue(Base):
+    __tablename__ = "queues"
+    __table_args__ = (UniqueConstraint("business_id", "date"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    business_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"))
+    date: Mapped[date] = mapped_column(Date)
+    is_open: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = _created_at()
+
+
+class TicketCounter(Base):
+    __tablename__ = "ticket_counters"
+
+    queue_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("queues.id", ondelete="CASCADE"), primary_key=True
+    )
+    service_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("services.id", ondelete="CASCADE"), primary_key=True
+    )
+    last_number: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Ticket(Base):
+    __tablename__ = "tickets"
+    __table_args__ = (
+        Index("ix_tickets_queue_status_position", "queue_id", "status", "position_key"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    queue_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("queues.id", ondelete="CASCADE"))
+    service_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("services.id"))
+    number: Mapped[int] = mapped_column(Integer)
+    display_code: Mapped[str] = mapped_column(String(16))
+    token: Mapped[str] = mapped_column(String(64), unique=True)
+    customer_name: Mapped[str] = mapped_column(String(200))
+    phone: Mapped[str | None] = mapped_column(String(32), default=None)
+    travel_time_min: Mapped[int | None] = mapped_column(Integer, default=None)
+    status: Mapped[TicketStatus] = mapped_column(
+        _enum(TicketStatus, "ticket_status"), default=TicketStatus.WAITING
+    )
+    position_key: Mapped[float] = mapped_column(Float)
+    joined_at: Mapped[datetime] = mapped_column(_tz())
+    called_at: Mapped[datetime | None] = mapped_column(_tz(), default=None)
+    started_at: Mapped[datetime | None] = mapped_column(_tz(), default=None)
+    finished_at: Mapped[datetime | None] = mapped_column(_tz(), default=None)
+    cancelled_at: Mapped[datetime | None] = mapped_column(_tz(), default=None)
+    counter_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("counters.id"), default=None)
+    served_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), default=None
+    )
+    predicted_wait_s: Mapped[float | None] = mapped_column(Float, default=None)
+    predicted_p10_s: Mapped[float | None] = mapped_column(Float, default=None)
+    predicted_p90_s: Mapped[float | None] = mapped_column(Float, default=None)
+    last_seen_at: Mapped[datetime | None] = mapped_column(_tz(), default=None)
+    skip_count: Mapped[int] = mapped_column(Integer, default=0)
+    still_coming_requested_at: Mapped[datetime | None] = mapped_column(_tz(), default=None)
+    still_coming_misses: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
