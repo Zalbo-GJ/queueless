@@ -74,3 +74,71 @@ async def clean_db(app: FastAPI) -> None:
     if tables:
         async with app.state.engine.begin() as conn:
             await conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+
+
+@pytest.fixture
+def clock(app: FastAPI) -> Iterator[FixedClock]:
+    fixed = FixedClock(datetime(2026, 11, 23, 10, 0, tzinfo=UTC))
+    app.dependency_overrides[get_clock] = lambda: fixed
+    yield fixed
+    app.dependency_overrides.pop(get_clock, None)
+
+
+@pytest_asyncio.fixture
+async def client(app: FastAPI, clean_db: None) -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+        yield c
+
+
+@pytest_asyncio.fixture
+async def session(app: FastAPI, clean_db: None) -> AsyncIterator[AsyncSession]:
+    async with app.state.sessionmaker() as s:
+        yield s
+
+
+@dataclass
+class Account:
+    email: str
+    password: str
+    user_id: uuid.UUID
+    business_id: uuid.UUID
+    membership_id: uuid.UUID
+
+
+async def _login(client: httpx.AsyncClient, acct: Account) -> None:
+    r = await client.post("/api/auth/login", json={"email": acct.email, "password": acct.password})
+    assert r.status_code == 200, r.text
+
+
+_DEFAULT_HOURS = {d: [["09:00", "17:00"]] for d in ("mon", "tue", "wed", "thu", "fri")} | {
+    "sat": [],
+    "sun": [],
+}
+
+
+@pytest_asyncio.fixture
+async def make_owner(session: AsyncSession) -> MakeAccount:
+    async def factory(
+        email: str = "owner@test.dev",
+        password: str = "ownerpass1",
+        business_name: str = "City Clinic",
+        slug: str | None = None,
+        timezone: str = "UTC",
+    ) -> Account:
+        biz = Business(
+            slug=slug or slugify(business_name),
+            name=business_name,
+            timezone=timezone,
+            opening_hours=_DEFAULT_HOURS,
+            settings={"grace_period_s": 180, "skip_places": 3},
+        )
+        user = User(email=email, password_hash=hash_password(password))
+        session.add_all([biz, user])
+        await session.flush()
+        m = Membership(user_id=user.id, business_id=biz.id, role=Role.OWNER)
+        session.add(m)
+        await session.commit()
+        return Account(email, password, user.id, biz.id, m.id)
+
+    return factory
