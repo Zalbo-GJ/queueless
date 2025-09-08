@@ -110,3 +110,13 @@ def _notif(ticket_id, channel, sub_id=None, key="joined") -> Notification:
         text="hi",
         push_subscription_id=sub_id,
     )
+
+
+async def test_notification_dedupe_constraint(session: AsyncSession) -> None:
+    t = await _ticket(session)
+    session.add(_notif(t.id, NotificationChannel.IN_APP))
+    await session.flush()
+    session.add(_notif(t.id, NotificationChannel.IN_APP))
+    with pytest.raises(IntegrityError):
+        await session.flush()
+    await session.rollback()
