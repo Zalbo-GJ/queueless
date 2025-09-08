@@ -150,3 +150,16 @@ async def test_push_rows_null_subscription_do_not_conflict(session: AsyncSession
         )
     ).scalar_one()
     assert rows == 2
+
+
+async def test_same_push_subscription_same_key_conflicts(session: AsyncSession) -> None:
+    t = await _ticket(session)
+    sub = PushSubscription(ticket_id=t.id, endpoint="https://e/1", p256dh="p", auth="a")
+    session.add(sub)
+    await session.flush()
+    session.add(_notif(t.id, NotificationChannel.PUSH, sub.id))
+    await session.flush()
+    session.add(_notif(t.id, NotificationChannel.PUSH, sub.id))
+    with pytest.raises(IntegrityError):
+        await session.flush()
+    await session.rollback()
