@@ -110,3 +110,14 @@ def test_business_clock_resolution() -> None:
     assert isinstance(clock, ScaledClock) and clock.now() == SIM_ANCHOR
     fixed.advance(6)
     assert clock.now() == SIM_ANCHOR + timedelta(seconds=60)
+
+
+def test_sim_settings_shape() -> None:
+    assert sim_settings(10, REAL_ANCHOR, SIM_ANCHOR) == {
+        "scale": 10,
+        "real_anchor": REAL_ANCHOR.isoformat(),
+        "sim_anchor": SIM_ANCHOR.isoformat(),
+        "running": False,
+        "generation": 0,
+        "taken_over": [],
+    }
