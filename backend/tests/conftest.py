@@ -218,3 +218,77 @@ async def svc_a(session: AsyncSession, biz: Business) -> Service:
     session.add(s)
     await session.commit()
     return s
+
+
+async def _make_counter(session: AsyncSession, biz: Business, svc: Service, name: str) -> Counter:
+    c = Counter(business_id=biz.id, name=name, status=CounterStatus.OPEN)
+    session.add(c)
+    await session.flush()
+    session.add(CounterService(counter_id=c.id, service_id=svc.id))
+    await session.commit()
+    return c
+
+
+@pytest_asyncio.fixture
+async def counter1(session: AsyncSession, biz: Business, svc_a: Service) -> Counter:
+    return await _make_counter(session, biz, svc_a, "Counter 1")
+
+
+@pytest_asyncio.fixture
+async def counter2(session: AsyncSession, biz: Business, svc_a: Service) -> Counter:
+    return await _make_counter(session, biz, svc_a, "Counter 2")
+
+
+@dataclass
+class Seeded:
+    slug: str
+    business_id: uuid.UUID
+    svc_a: uuid.UUID
+    counter_id: uuid.UUID
+
+
+@pytest_asyncio.fixture
+async def seeded_biz(
+    session: AsyncSession, staff_client: httpx.AsyncClient, clock: FixedClock
+) -> Seeded:
+    """The staff_client's business (Mon-Fri 09:00-17:00 UTC) + service A + one open counter."""
+    biz_id: uuid.UUID = staff_client.account.business_id  # type: ignore[attr-defined]
+    biz = await session.get(Business, biz_id)
+    assert biz is not None
+    svc = Service(business_id=biz_id, name="General", prefix="A", default_duration_s=300)
+    session.add(svc)
+    await session.commit()
+    counter = await _make_counter(session, biz, svc, "Counter 1")
+    return Seeded(biz.slug, biz_id, svc.id, counter.id)
+
+
+@pytest.fixture
+def staff_client_biz_a(staff_client: httpx.AsyncClient) -> httpx.AsyncClient:
+    return staff_client
+
+
+@pytest_asyncio.fixture
+async def counter_of_biz_b(session: AsyncSession, make_owner: MakeAccount) -> Counter:
+    owner_b = await make_owner(email="b@test.dev", business_name="Other Biz")
+    biz_b = await session.get(Business, owner_b.business_id)
+    assert biz_b is not None
+    svc = Service(business_id=biz_b.id, name="Other", prefix="B", default_duration_s=300)
+    session.add(svc)
+    await session.commit()
+    return await _make_counter(session, biz_b, svc, "B Counter")
+
+
+class FakePublisher:
+    def __init__(self) -> None:
+        self.calls: list[tuple[uuid.UUID, str]] = []
+
+    async def queue_changed(self, queue_id: uuid.UUID, event_type: str) -> None:
+        self.calls.append((queue_id, event_type))
+
+
+@pytest.fixture
+def fake_publisher(app: FastAPI) -> Iterator[FakePublisher]:
+    fake = FakePublisher()
+    app.dependency_overrides[get_publisher] = lambda: fake
+    yield fake
+    app.dependency_overrides.pop(get_publisher, None)
