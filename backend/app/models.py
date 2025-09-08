@@ -232,3 +232,76 @@ class Ticket(Base):
     skip_count: Mapped[int] = mapped_column(Integer, default=0)
     still_coming_requested_at: Mapped[datetime | None] = mapped_column(_tz(), default=None)
     still_coming_misses: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+
+class QueueEvent(Base):
+    __tablename__ = "queue_events"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    queue_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("queues.id", ondelete="CASCADE"), index=True
+    )
+    ticket_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tickets.id"), default=None)
+    type: Mapped[str] = mapped_column(String(64))
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    actor: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = _created_at()
+
+
+class PushSubscription(Base):
+    __tablename__ = "push_subscriptions"
+    __table_args__ = (UniqueConstraint("ticket_id", "endpoint"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    ticket_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tickets.id", ondelete="CASCADE"), index=True
+    )
+    endpoint: Mapped[str] = mapped_column(String(1000))
+    p256dh: Mapped[str] = mapped_column(String(200))
+    auth: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = _created_at()
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    # At most one notification per (ticket, dedupe_key, channel); push is per subscription.
+    # Two partial indexes: with ON DELETE SET NULL on push_subscription_id, a single
+    # constraint would collapse several push rows onto (ticket, key, push, NULL).
+    __table_args__ = (
+        Index(
+            "uq_notifications_dedupe",
+            "ticket_id",
+            "dedupe_key",
+            "channel",
+            unique=True,
+            postgresql_where=sa_text("channel <> 'push'"),
+        ),
+        Index(
+            "uq_notifications_dedupe_push",
+            "ticket_id",
+            "dedupe_key",
+            "push_subscription_id",
+            unique=True,
+            postgresql_where=sa_text("channel = 'push'"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    ticket_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tickets.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[NotificationKind] = mapped_column(_enum(NotificationKind, "notification_kind", 32))
+    channel: Mapped[NotificationChannel] = mapped_column(
+        _enum(NotificationChannel, "notification_channel")
+    )
+    status: Mapped[NotificationStatus] = mapped_column(
+        _enum(NotificationStatus, "notification_status"), default=NotificationStatus.PENDING
+    )
+    dedupe_key: Mapped[str] = mapped_column(String(64))
+    text: Mapped[str] = mapped_column(String(500))
+    push_subscription_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("push_subscriptions.id", ondelete="SET NULL"), default=None
+    )
+    error: Mapped[str | None] = mapped_column(String(500), default=None)
+    created_at: Mapped[datetime] = _created_at()
+    sent_at: Mapped[datetime | None] = mapped_column(_tz(), default=None)
