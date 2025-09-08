@@ -1,0 +1,101 @@
+"""Sandbox businesses run on a ScaledClock (10x) resolved at every entry point."""
+
+from collections.abc import AsyncIterator, Iterator
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import pytest
+import pytest_asyncio
+from fastapi import FastAPI
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.auth.security import hash_password
+from app.business.schemas import DEFAULT_SETTINGS
+from app.clock import FixedClock, ScaledClock, business_clock, get_clock, real_seconds, sim_settings
+from app.models import (
+    Business,
+    Counter,
+    CounterService,
+    CounterStatus,
+    Membership,
+    Queue,
+    Role,
+    Service,
+    Ticket,
+    TicketStatus,
+    User,
+)
+from app.queueing.operations import call_next, expire_stale, join_queue
+from app.timers.jobs import grace_expiry, process_queue, tick_active
+from app.timers.scheduler import RecordingScheduler
+from tests.conftest import FakePublisher
+from tests.test_triggers import _HOURS, _ctx, _fresh
+
+REAL_ANCHOR = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)  # a Saturday: closed in real time
+SIM_ANCHOR = datetime(2026, 11, 20, 10, 0, tzinfo=UTC)  # a Friday, 10:00
+SIM_DATE = SIM_ANCHOR.date()
+
+
+@dataclass
+class Sandbox:
+    biz: Business
+    svc: Service
+    counter: Counter
+    email: str
+    password: str
+
+
+@pytest.fixture
+def base(app: FastAPI) -> Iterator[FixedClock]:
+    fixed = FixedClock(REAL_ANCHOR)
+    app.dependency_overrides[get_clock] = lambda: fixed
+    yield fixed
+    app.dependency_overrides.pop(get_clock, None)
+
+
+@pytest_asyncio.fixture
+async def sandbox(session: AsyncSession) -> Sandbox:
+    biz = Business(
+        slug="sandbox-1",
+        name="Demo City Service Center",
+        timezone="UTC",
+        opening_hours=_HOURS,
+        settings={**DEFAULT_SETTINGS, "sim": sim_settings(10, REAL_ANCHOR, SIM_ANCHOR)},
+        is_demo=True,
+    )
+    user = User(email="sandbox@demo.test", password_hash=hash_password("sandboxpass1"))
+    session.add_all([biz, user])
+    await session.flush()
+    session.add(Membership(user_id=user.id, business_id=biz.id, role=Role.OWNER))
+    svc = Service(business_id=biz.id, name="General", prefix="G", default_duration_s=300)
+    counter = Counter(business_id=biz.id, name="Counter 1", status=CounterStatus.OPEN)
+    session.add_all([svc, counter])
+    await session.flush()
+    session.add(CounterService(counter_id=counter.id, service_id=svc.id))
+    await session.commit()
+    return Sandbox(biz, svc, counter, "sandbox@demo.test", "sandboxpass1")
+
+
+@pytest_asyncio.fixture
+async def sandbox_client(
+    client: httpx.AsyncClient, sandbox: Sandbox, base: FixedClock
+) -> AsyncIterator[httpx.AsyncClient]:
+    r = await client.post(
+        "/api/auth/login", json={"email": sandbox.email, "password": sandbox.password}
+    )
+    assert r.status_code == 200, r.text
+    yield client
+
+
+# ---- pure clock ----
+
+
+def test_scaled_now() -> None:
+    fixed = FixedClock(REAL_ANCHOR)
+    scaled = ScaledClock(fixed, REAL_ANCHOR, SIM_ANCHOR, 10)
+    assert scaled.now() == SIM_ANCHOR
+    fixed.advance(60)
+    assert scaled.now() == datetime(2026, 11, 20, 10, 10, tzinfo=UTC)
+    assert scaled.scale == 10
