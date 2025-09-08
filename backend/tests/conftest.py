@@ -142,3 +142,79 @@ async def make_owner(session: AsyncSession) -> MakeAccount:
         return Account(email, password, user.id, biz.id, m.id)
 
     return factory
+
+
+@pytest_asyncio.fixture
+async def make_staff(session: AsyncSession, make_owner: MakeAccount) -> MakeAccount:
+    async def factory(
+        business_id: uuid.UUID | None = None,
+        email: str = "staff@test.dev",
+        password: str = "staffpass1",
+        must_change_password: bool = True,
+    ) -> Account:
+        if business_id is None:
+            business_id = (await make_owner()).business_id
+        user = User(
+            email=email,
+            password_hash=hash_password(password),
+            must_change_password=must_change_password,
+        )
+        session.add(user)
+        await session.flush()
+        m = Membership(user_id=user.id, business_id=business_id, role=Role.STAFF)
+        session.add(m)
+        await session.commit()
+        return Account(email, password, user.id, business_id, m.id)
+
+    return factory
+
+
+@pytest_asyncio.fixture
+async def owner_client(app: FastAPI, make_owner: MakeAccount) -> AsyncIterator[httpx.AsyncClient]:
+    acct = await make_owner()
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+        await _login(c, acct)
+        c.account = acct  # type: ignore[attr-defined]
+        yield c
+
+
+@pytest_asyncio.fixture
+async def staff_client(
+    app: FastAPI, make_owner: MakeAccount, make_staff: MakeAccount
+) -> AsyncIterator[httpx.AsyncClient]:
+    owner = await make_owner()
+    acct = await make_staff(business_id=owner.business_id, must_change_password=False)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+        await _login(c, acct)
+        c.account = acct  # type: ignore[attr-defined]
+        yield c
+
+
+@pytest_asyncio.fixture
+async def sessionmaker(app: FastAPI, clean_db: None) -> async_sessionmaker[AsyncSession]:
+    sm: async_sessionmaker[AsyncSession] = app.state.sessionmaker
+    return sm
+
+
+@pytest_asyncio.fixture
+async def biz(session: AsyncSession) -> Business:
+    b = Business(
+        slug="ops-biz",
+        name="Ops Biz",
+        timezone="UTC",
+        opening_hours=_DEFAULT_HOURS,
+        settings={"grace_period_s": 180, "skip_places": 3},
+    )
+    session.add(b)
+    await session.commit()
+    return b
+
+
+@pytest_asyncio.fixture
+async def svc_a(session: AsyncSession, biz: Business) -> Service:
+    s = Service(business_id=biz.id, name="General", prefix="A", default_duration_s=300)
+    session.add(s)
+    await session.commit()
+    return s
