@@ -128,3 +128,30 @@ def test_real_seconds() -> None:
     scaled = ScaledClock(fixed, REAL_ANCHOR, SIM_ANCHOR, 10)
     assert real_seconds(scaled, 180) == 18.0
     assert real_seconds(FixedClock(REAL_ANCHOR), 180) == 180
+
+
+# ---- routes ----
+
+
+async def test_grace_defer_scaled(
+    sandbox_client: httpx.AsyncClient,
+    sandbox: Sandbox,
+    base: FixedClock,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    fake_publisher: FakePublisher,
+) -> None:
+    r = await sandbox_client.post(
+        f"/api/public/businesses/{sandbox.biz.slug}/tickets",
+        json={"service_id": str(sandbox.svc.id), "customer_name": "Ann"},
+    )
+    assert r.status_code == 201, r.text
+    r = await sandbox_client.post(f"/api/console/counters/{sandbox.counter.id}/call-next")
+    assert r.status_code == 200, r.text
+    queue_id = r.json()["queue_id"]
+
+    sched = RecordingScheduler()
+    await process_queue(_ctx(sessionmaker, base, sched, fake_publisher), queue_id)
+    grace = [c for c in sched.calls if c[0] == "grace_expiry"]
+    assert len(grace) == 1
+    assert grace[0][2] == 18
+    assert grace[0][1][1] == SIM_ANCHOR.isoformat()  # called_at is simulated time
