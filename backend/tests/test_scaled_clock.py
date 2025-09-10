@@ -155,3 +155,44 @@ async def test_grace_defer_scaled(
     assert len(grace) == 1
     assert grace[0][2] == 18
     assert grace[0][1][1] == SIM_ANCHOR.isoformat()  # called_at is simulated time
+
+
+async def test_sandbox_joined_at_is_sim_time(
+    sandbox_client: httpx.AsyncClient,
+    sandbox: Sandbox,
+    base: FixedClock,
+    session: AsyncSession,
+    fake_publisher: FakePublisher,
+) -> None:
+    slug = sandbox.biz.slug
+    url = f"/api/public/businesses/{slug}/tickets"
+    body = {"service_id": str(sandbox.svc.id), "customer_name": "Ann"}
+    assert (await sandbox_client.get(f"/api/public/businesses/{slug}")).json()["is_open"] is True
+    assert (await sandbox_client.post(url, json=body)).status_code == 201
+    r = await sandbox_client.post(f"/api/console/counters/{sandbox.counter.id}/call-next")
+    assert r.status_code == 200, r.text
+    r = await sandbox_client.post(f"/api/console/counters/{sandbox.counter.id}/start")
+    assert r.status_code == 200, r.text
+
+    base.advance(6)  # 60 simulated seconds
+    r = await sandbox_client.post(url, json={**body, "customer_name": "Ben"})
+    assert r.status_code == 201, r.text
+    token = r.json()["token"]
+    ben = (await session.scalars(select(Ticket).where(Ticket.token == token))).one()
+    assert ben.joined_at == SIM_ANCHOR + timedelta(seconds=60)
+
+    r = await sandbox_client.post(
+        f"/api/public/tickets/{token}/travel", json={"travel_time_min": 10}
+    )
+    assert r.status_code == 200, r.text
+    view = r.json()
+    # Ann started at sim 10:00 with a 5-minute service: Ben is called ~10:05 sim time.
+    assert view["eta"]["position"] == 1
+    assert view["eta"]["p50_min"] == 4
+    leave = datetime.fromisoformat(view["leave_at"])
+    assert leave == SIM_ANCHOR + timedelta(minutes=5) - timedelta(minutes=15)
+
+    r = await sandbox_client.get(f"/api/public/tickets/{token}")
+    assert r.status_code == 200
+    ben = await _fresh(session, Ticket, ben.id)
+    assert ben.last_seen_at == SIM_ANCHOR + timedelta(seconds=60)
