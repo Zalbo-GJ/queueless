@@ -196,3 +196,26 @@ async def test_sandbox_joined_at_is_sim_time(
     assert r.status_code == 200
     ben = await _fresh(session, Ticket, ben.id)
     assert ben.last_seen_at == SIM_ANCHOR + timedelta(seconds=60)
+
+
+# ---- jobs ----
+
+
+async def test_expire_stale_skips_sandbox_on_other_real_date(
+    session: AsyncSession, sandbox: Sandbox, biz: Business, svc_a: Service
+) -> None:
+    base = FixedClock(REAL_ANCHOR)
+    sb_ticket = await join_queue(
+        session, sandbox.biz, sandbox.svc.id, "Ann", None, business_clock(base, sandbox.biz)
+    )
+    yesterday = FixedClock(datetime(2026, 11, 20, 10, 0, tzinfo=UTC))
+    normal_ticket = await join_queue(session, biz, svc_a.id, "Bob", None, yesterday)
+    await session.commit()
+
+    affected = await expire_stale(session, base)
+    await session.commit()
+    assert affected == [normal_ticket.queue_id]
+    assert (await _fresh(session, Ticket, sb_ticket.id)).status == TicketStatus.WAITING
+    normal = await _fresh(session, Ticket, normal_ticket.id)
+    assert normal.status == TicketStatus.EXPIRED
+    assert normal.finished_at == REAL_ANCHOR
