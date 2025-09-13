@@ -219,3 +219,22 @@ async def test_expire_stale_skips_sandbox_on_other_real_date(
     normal = await _fresh(session, Ticket, normal_ticket.id)
     assert normal.status == TicketStatus.EXPIRED
     assert normal.finished_at == REAL_ANCHOR
+
+
+async def test_tick_active_includes_sandbox_queue(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    sandbox: Sandbox,
+    fake_publisher: FakePublisher,
+) -> None:
+    base = FixedClock(REAL_ANCHOR)
+    t = await join_queue(
+        session, sandbox.biz, sandbox.svc.id, "Ann", None, business_clock(base, sandbox.biz)
+    )
+    await session.commit()
+    queue = await session.get(Queue, t.queue_id)
+    assert queue is not None and queue.date == SIM_DATE
+
+    sched = RecordingScheduler()
+    await tick_active(_ctx(sessionmaker, base, sched, fake_publisher))
+    assert ("process_queue", (str(t.queue_id),), 0.0, None) in sched.calls
