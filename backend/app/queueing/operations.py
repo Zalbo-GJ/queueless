@@ -154,3 +154,81 @@ async def _heal_current_ticket(session: AsyncSession, counter: Counter) -> None:
     )
     counter.current_ticket_id = None
     await session.flush()
+
+
+async def _queue_for(session: AsyncSession, counter: Counter, clock: Clock) -> Queue:
+    biz = await session.get(Business, counter.business_id)
+    assert biz is not None
+    return await get_or_create_today_queue(session, biz, clock)
+
+
+async def _active_ticket(session: AsyncSession, counter: Counter) -> Ticket:
+    if counter.current_ticket_id is None:
+        raise NoActiveTicket()
+    ticket = await session.get(Ticket, counter.current_ticket_id, with_for_update=True)
+    if ticket is None:
+        raise NoActiveTicket()
+    return ticket
+
+
+def _user_id(actor: str) -> uuid.UUID | None:
+    if actor.startswith("user:"):
+        try:
+            return uuid.UUID(actor[5:])
+        except ValueError:
+            return None
+    return None
+
+
+async def call_next(
+    session: AsyncSession, counter: Counter, actor: str, clock: Clock
+) -> Ticket | None:
+    counter = await _lock_counter(session, counter)
+    if counter.status != CounterStatus.OPEN:
+        raise CounterNotOpen()
+    if counter.current_ticket_id is not None:
+        raise CounterBusy()
+    queue = await _queue_for(session, counter, clock)
+    service_ids = select(CounterService.service_id).where(CounterService.counter_id == counter.id)
+    ticket = (
+        await session.execute(
+            select(Ticket)
+            .where(
+                Ticket.queue_id == queue.id,
+                Ticket.status == TicketStatus.WAITING,
+                Ticket.service_id.in_(service_ids),
+            )
+            .order_by(Ticket.position_key)
+            .limit(1)
+            .with_for_update(skip_locked=True)
+        )
+    ).scalar_one_or_none()
+    if ticket is None:
+        return None
+    ticket.status = TicketStatus.CALLED
+    called_at = clock.now()
+    ticket.called_at = called_at
+    ticket.counter_id = counter.id
+    # Being called supersedes any pending "Still coming?" check; a stale request must not
+    # survive a later Skip and fire a miss on the waiting-again ticket.
+    ticket.still_coming_requested_at = None
+    counter.current_ticket_id = ticket.id
+    await session.flush()
+    await record_event(
+        session,
+        queue.id,
+        ticket.id,
+        "called",
+        actor,
+        payload={"counter_id": str(counter.id)},
+        at=clock.now(),
+    )
+    await notify(
+        session,
+        ticket,
+        NotificationKind.YOUR_TURN,
+        f"turn:{called_at.isoformat()}",
+        message(NotificationKind.YOUR_TURN, counter=counter.name),
+        called_at,
+    )
+    return ticket
