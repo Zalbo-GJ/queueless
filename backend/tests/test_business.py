@@ -115,3 +115,7 @@ async def test_staff_cannot_manage_business(staff_client):
     assert r.status_code == 403
     assert (await staff_client.get(B)).status_code == 403
     assert (await staff_client.post(f"{B}/queue/open")).status_code == 403
+
+
+async def test_unauthenticated_401(client):
+    assert (await client.get(B)).status_code == 401
