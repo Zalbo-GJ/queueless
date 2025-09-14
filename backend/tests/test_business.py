@@ -238,3 +238,11 @@ async def test_failed_config_edit_does_not_publish(owner_client, clock, fake_pub
     )
     assert r.status_code == 409
     assert fake_publisher.calls == []
+
+
+async def test_get_business_includes_today_queue_state(owner_client, session, clock):
+    r = await owner_client.get(B)
+    assert r.status_code == 200 and r.json()["queue_is_open"] is True
+    assert len((await session.scalars(select(Queue))).all()) == 1  # created on demand
+    await owner_client.post(f"{B}/queue/close")
+    assert (await owner_client.get(B)).json()["queue_is_open"] is False
