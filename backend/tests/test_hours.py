@@ -21,3 +21,9 @@ def test_missing_or_empty_day_is_closed():
     assert not is_within_hours(
         HOURS, "UTC", datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
     )  # wed missing
+
+
+def test_multiple_intervals():
+    h = {"mon": [["09:00", "12:00"], ["13:00", "17:00"]]}
+    assert not is_within_hours(h, "UTC", datetime(2026, 11, 23, 12, 30, tzinfo=UTC))
+    assert is_within_hours(h, "UTC", datetime(2026, 11, 23, 13, 30, tzinfo=UTC))
