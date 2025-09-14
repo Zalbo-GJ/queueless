@@ -55,3 +55,15 @@ async def test_signup_unknown_timezone_422(client: httpx.AsyncClient) -> None:
 async def test_signup_short_password_422(client: httpx.AsyncClient) -> None:
     r = await client.post("/api/auth/signup", json=SIGNUP | {"password": "short"})
     assert r.status_code == 422
+
+
+async def test_duplicate_business_name_gets_suffixed_slug(
+    client: httpx.AsyncClient, make_owner
+) -> None:
+    await make_owner()  # slug city-clinic
+    r = await client.post("/api/auth/signup", json=SIGNUP)
+    assert r.status_code == 201
+    assert r.json()["business"]["slug"] == "city-clinic-2"
+    client.cookies.clear()
+    r = await client.post("/api/auth/signup", json=SIGNUP | {"email": "b@x.test"})
+    assert r.json()["business"]["slug"] == "city-clinic-3"
