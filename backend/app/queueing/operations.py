@@ -507,3 +507,131 @@ async def set_counter_status(
         at=clock.now(),
     )
     return counter
+
+
+async def close_and_cancel(session: AsyncSession, biz: Business, actor: str, clock: Clock) -> int:
+    """Close today's queue and cancel every waiting ticket; called/serving tickets stay.
+
+    Only ticket rows are locked (no counter locks), so this can't deadlock with call_next,
+    which locks counter then ticket with SKIP LOCKED.
+    """
+    queue = await get_or_create_today_queue(session, biz, clock)
+    queue.is_open = False
+    now = clock.now()
+    tickets = (
+        (
+            await session.execute(
+                select(Ticket)
+                .where(Ticket.queue_id == queue.id, Ticket.status == TicketStatus.WAITING)
+                .order_by(Ticket.position_key)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    text = message(NotificationKind.CANCELLED_BY_BUSINESS, business=biz.name)
+    for ticket in tickets:
+        ticket.status = TicketStatus.CANCELLED
+        ticket.cancelled_at = now
+        await session.flush()
+        await record_event(
+            session, queue.id, ticket.id, "cancelled", actor, at=now, payload={"by": "business"}
+        )
+        await notify(
+            session,
+            ticket,
+            NotificationKind.CANCELLED_BY_BUSINESS,
+            "cancelled_by_business",
+            text,
+            now,
+        )
+    return len(tickets)
+
+
+async def expire_stale(session: AsyncSession, clock: Clock) -> list[uuid.UUID]:
+    """Expire open tickets of queues dated before the business-local today. Returns queue ids.
+
+    Each queue is judged by its own business's clock (a sandbox lives on simulated time).
+    """
+    rows = (
+        await session.execute(
+            select(Queue.id, Queue.date, Business)
+            .join(Business, Business.id == Queue.business_id)
+            .where(
+                select(Ticket.id)
+                .where(
+                    Ticket.queue_id == Queue.id,
+                    Ticket.status.in_(
+                        [TicketStatus.WAITING, TicketStatus.CALLED, TicketStatus.SERVING]
+                    ),
+                )
+                .exists()
+            )
+        )
+    ).all()
+    affected: list[uuid.UUID] = []
+    for qid, qdate, biz in rows:
+        try:
+            now = business_clock(clock, biz).now()
+            today = local_date(biz.timezone, now)
+        except Exception:  # one bad business must not stop expiry for everyone
+            log.exception("expire_stale: skipping queue %s of business %s", qid, biz.id)
+            continue
+        if qdate >= today:
+            continue
+        open_statuses = [TicketStatus.WAITING, TicketStatus.CALLED, TicketStatus.SERVING]
+        open_ids = select(Ticket.id).where(Ticket.queue_id == qid, Ticket.status.in_(open_statuses))
+        # Lock order must match staff operations: counters first (by id), then tickets.
+        await session.execute(
+            select(Counter.id)
+            .where(Counter.current_ticket_id.in_(open_ids))
+            .order_by(Counter.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        # Re-check after locking: staff may have finished/cancelled tickets meanwhile.
+        tickets = (
+            (
+                await session.execute(
+                    select(Ticket)
+                    .where(Ticket.queue_id == qid, Ticket.status.in_(open_statuses))
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if not tickets:
+            continue
+        ids = [t.id for t in tickets]
+        await session.execute(
+            update(Counter).where(Counter.current_ticket_id.in_(ids)).values(current_ticket_id=None)
+        )
+        for ticket in tickets:
+            ticket.status = TicketStatus.EXPIRED
+            ticket.finished_at = now
+            await session.flush()
+            await record_event(session, qid, ticket.id, "expired", "system", at=now)
+        affected.append(qid)
+    return affected
+
+
+__all__ = [
+    "call_next",
+    "close_and_cancel",
+    "expire_stale",
+    "cancel_by_token",
+    "confirm_still_coming",
+    "finish_service",
+    "get_or_create_today_queue",
+    "join_queue",
+    "mark_no_show",
+    "move_back",
+    "recall",
+    "set_counter_status",
+    "skip",
+    "start_service",
+]
