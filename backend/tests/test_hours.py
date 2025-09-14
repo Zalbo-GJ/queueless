@@ -1,0 +1,11 @@
+from datetime import UTC, date, datetime
+
+from app.business.hours import is_within_hours, local_date
+
+HOURS = {"mon": [["09:00", "17:00"]], "tue": []}
+
+
+def test_hours_uses_business_timezone():
+    # 06:30 UTC Monday = 08:30 Kyiv (UTC+2 in November) -> closed; 07:30 UTC = 09:30 -> open
+    assert not is_within_hours(HOURS, "Europe/Kyiv", datetime(2026, 11, 23, 6, 30, tzinfo=UTC))
+    assert is_within_hours(HOURS, "Europe/Kyiv", datetime(2026, 11, 23, 7, 30, tzinfo=UTC))
