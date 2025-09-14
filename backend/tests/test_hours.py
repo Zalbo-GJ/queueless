@@ -27,3 +27,9 @@ def test_multiple_intervals():
     h = {"mon": [["09:00", "12:00"], ["13:00", "17:00"]]}
     assert not is_within_hours(h, "UTC", datetime(2026, 11, 23, 12, 30, tzinfo=UTC))
     assert is_within_hours(h, "UTC", datetime(2026, 11, 23, 13, 30, tzinfo=UTC))
+
+
+def test_local_date_uses_timezone():
+    at = datetime(2026, 11, 23, 23, 30, tzinfo=UTC)
+    assert local_date("UTC", at) == date(2026, 11, 23)
+    assert local_date("Europe/Kyiv", at) == date(2026, 11, 24)
