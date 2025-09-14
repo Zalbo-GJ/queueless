@@ -119,3 +119,19 @@ async def test_staff_cannot_manage_business(staff_client):
 
 async def test_unauthenticated_401(client):
     assert (await client.get(B)).status_code == 401
+
+
+async def test_owner_adds_staff_with_temp_password(owner_client, client):
+    r = await owner_client.post(
+        f"{B}/staff", json={"email": "New@Test.dev", "temp_password": "temppass123"}
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["email"] == "new@test.dev"
+    assert "temppass123" not in r.text
+    r = await client.post(
+        "/api/auth/login", json={"email": "new@test.dev", "password": "temppass123"}
+    )
+    assert r.status_code == 200 and r.json()["must_change_password"] is True
+    r = await owner_client.get(f"{B}/staff")
+    assert {s["email"] for s in r.json()} == {"owner@test.dev", "new@test.dev"}
+    assert {s["role"] for s in r.json()} == {"owner", "staff"}
