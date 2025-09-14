@@ -246,3 +246,12 @@ async def test_get_business_includes_today_queue_state(owner_client, session, cl
     assert len((await session.scalars(select(Queue))).all()) == 1  # created on demand
     await owner_client.post(f"{B}/queue/close")
     assert (await owner_client.get(B)).json()["queue_is_open"] is False
+
+
+async def test_settings_accepts_new_keys(owner_client):
+    r = await owner_client.patch(
+        B, json={"settings": {"still_coming_reply_s": 120, "leave_buffer_min": 10}}
+    )
+    assert r.status_code == 200, r.text
+    got = (await owner_client.get(B)).json()["settings"]
+    assert got["still_coming_reply_s"] == 120 and got["leave_buffer_min"] == 10
