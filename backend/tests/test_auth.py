@@ -97,3 +97,15 @@ async def test_logout_clears_cookie(owner_client: httpx.AsyncClient) -> None:
     assert (await owner_client.get("/api/auth/me")).status_code == 200
     assert (await owner_client.post("/api/auth/logout")).status_code == 200
     assert (await owner_client.get("/api/auth/me")).status_code == 401
+
+
+async def test_staff_must_change_password_before_console(
+    client: httpx.AsyncClient, make_staff
+) -> None:
+    acct = await make_staff()
+    r = await client.post("/api/auth/login", json={"email": acct.email, "password": acct.password})
+    assert r.json()["must_change_password"] is True
+    r = await client.get("/api/console/snapshot")
+    assert r.status_code == 403 and r.json()["detail"] == "password_change_required"
+    me = await client.get("/api/auth/me")
+    assert me.status_code == 200 and me.json()["must_change_password"] is True
