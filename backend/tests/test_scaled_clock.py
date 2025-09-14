@@ -299,3 +299,17 @@ def test_business_clock_requires_unscaled_base() -> None:
     scaled = business_clock(FixedClock(REAL_ANCHOR), sb)
     with pytest.raises(TypeError):
         business_clock(scaled, sb)
+
+
+async def test_patch_business_never_changes_sim(
+    sandbox_client: httpx.AsyncClient, sandbox: Sandbox, session: AsyncSession
+) -> None:
+    stored = sandbox.biz.settings["sim"]
+    r = await sandbox_client.patch(
+        "/api/business",
+        json={"settings": {"sim": {"real_anchor": "x"}, "skip_places": 4, "extra": 1}},
+    )
+    assert r.status_code == 200, r.text
+    biz = await _fresh(session, Business, sandbox.biz.id)
+    assert biz.settings["sim"] == stored
+    assert biz.settings["skip_places"] == 4 and biz.settings["extra"] == 1
