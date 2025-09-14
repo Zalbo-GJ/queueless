@@ -242,3 +242,94 @@ async def list_counters(
     )
     sids = await _service_ids(session, [c.id for c in counters])
     return [_counter_out(c, sids[c.id]) for c in counters]
+
+
+@router.post("/counters", response_model=CounterOut, status_code=201)
+async def create_counter(
+    body: CounterIn,
+    m: Membership = Depends(require_owner),
+    session: AsyncSession = Depends(get_session),
+    clock: Clock = Depends(get_clock),
+    publisher: Publisher = Depends(get_publisher),
+) -> CounterOut:
+    ids = await _check_services(session, m, body.service_ids)
+    c = Counter(business_id=m.business_id, name=body.name)
+    session.add(c)
+    await session.flush()
+    session.add_all(CounterService(counter_id=c.id, service_id=s) for s in ids)
+    queue_id = await _today_queue_id(session, m, clock)
+    await session.commit()
+    await publisher.queue_changed(queue_id, CONFIG_CHANGED)
+    return _counter_out(c, sorted(ids))
+
+
+@router.patch("/counters/{counter_id}", response_model=CounterOut)
+async def patch_counter(
+    counter_id: uuid.UUID,
+    body: CounterPatch,
+    m: Membership = Depends(require_owner),
+    session: AsyncSession = Depends(get_session),
+    clock: Clock = Depends(get_clock),
+    publisher: Publisher = Depends(get_publisher),
+) -> CounterOut:
+    c = await _get_counter(session, m, counter_id)
+    if body.name is not None:
+        c.name = body.name
+    if body.service_ids is not None:
+        ids = await _check_services(session, m, body.service_ids)
+        existing = list(
+            await session.scalars(select(CounterService).where(CounterService.counter_id == c.id))
+        )
+        for cs in existing:
+            if cs.service_id not in ids:
+                await session.delete(cs)
+        have = {cs.service_id for cs in existing}
+        session.add_all(CounterService(counter_id=c.id, service_id=s) for s in ids if s not in have)
+    queue_id = await _today_queue_id(session, m, clock)
+    await session.commit()
+    await publisher.queue_changed(queue_id, CONFIG_CHANGED)
+    return _counter_out(c, sorted((await _service_ids(session, [c.id]))[c.id]))
+
+
+@router.delete("/counters/{counter_id}")
+async def delete_counter(
+    counter_id: uuid.UUID,
+    m: Membership = Depends(require_owner),
+    session: AsyncSession = Depends(get_session),
+    clock: Clock = Depends(get_clock),
+    publisher: Publisher = Depends(get_publisher),
+) -> dict[str, bool]:
+    c = await _get_counter(session, m, counter_id)
+    queue_id = await _today_queue_id(session, m, clock)
+    try:
+        await session.delete(c)
+        await session.commit()
+    except IntegrityError:  # counter referenced by tickets
+        await session.rollback()
+        raise HTTPException(409, "counter_in_use") from None
+    await publisher.queue_changed(queue_id, CONFIG_CHANGED)
+    return {"ok": True}
+
+
+# ---- staff ----
+
+
+@router.get("/staff", response_model=list[StaffOut])
+async def list_staff(
+    m: Membership = Depends(require_owner), session: AsyncSession = Depends(get_session)
+) -> list[StaffOut]:
+    rows = await session.execute(
+        select(User, Membership)
+        .join(Membership, Membership.user_id == User.id)
+        .where(Membership.business_id == m.business_id)
+        .order_by(Membership.created_at)
+    )
+    return [
+        StaffOut(
+            user_id=u.id,
+            email=u.email,
+            role=mem.role.value,
+            must_change_password=u.must_change_password,
+        )
+        for u, mem in rows
+    ]
