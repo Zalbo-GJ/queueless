@@ -106,3 +106,12 @@ async def test_other_business_resources_404(owner_client, make_owner, app):
         r = await c2.post(f"{B}/counters", json={"name": "X", "service_ids": [svc["id"]]})
         assert r.status_code == 422
         assert (await c2.get(f"{B}/services")).json() == []
+
+
+async def test_staff_cannot_manage_business(staff_client):
+    r = await staff_client.post(
+        f"{B}/services", json={"name": "x", "prefix": "A", "default_duration_s": 600}
+    )
+    assert r.status_code == 403
+    assert (await staff_client.get(B)).status_code == 403
+    assert (await staff_client.post(f"{B}/queue/open")).status_code == 403
