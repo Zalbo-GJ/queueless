@@ -38,3 +38,9 @@ async def test_signup_creates_owner_and_business(client: httpx.AsyncClient) -> N
     assert me["role"] == "owner" and me["business"]["slug"] == "city-clinic"
     assert me["user"]["email"] == "ann@clinic.test"
     assert me["must_change_password"] is False
+
+
+async def test_signup_duplicate_email_409(client: httpx.AsyncClient) -> None:
+    await client.post("/api/auth/signup", json=SIGNUP)
+    r = await client.post("/api/auth/signup", json=SIGNUP | {"business_name": "Other"})
+    assert r.status_code == 409
