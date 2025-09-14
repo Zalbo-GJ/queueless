@@ -28,3 +28,13 @@ def test_session_token_roundtrip() -> None:
 
 def test_slugify() -> None:
     assert slugify("  City  Clinic!! ") == "city-clinic"
+
+
+async def test_signup_creates_owner_and_business(client: httpx.AsyncClient) -> None:
+    r = await client.post("/api/auth/signup", json=SIGNUP)
+    assert r.status_code == 201
+    assert "ql_session" in r.cookies
+    me = (await client.get("/api/auth/me")).json()
+    assert me["role"] == "owner" and me["business"]["slug"] == "city-clinic"
+    assert me["user"]["email"] == "ann@clinic.test"
+    assert me["must_change_password"] is False
