@@ -208,3 +208,10 @@ async def test_queue_open_close(owner_client, session, clock):
 async def _today_queue_id(session) -> uuid.UUID:
     session.expire_all()
     return (await session.scalars(select(Queue.id))).one()
+
+
+async def test_queue_open_close_publish_after_commit(owner_client, session, clock, fake_publisher):
+    await owner_client.post(f"{B}/queue/close")
+    await owner_client.post(f"{B}/queue/open")
+    qid = await _today_queue_id(session)
+    assert fake_publisher.calls == [(qid, "queue_closed"), (qid, "queue_open")]
