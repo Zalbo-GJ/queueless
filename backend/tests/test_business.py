@@ -191,3 +191,20 @@ async def test_settings_upper_bounds(owner_client):
         B, json={"settings": {"still_coming_unseen_s": 86400, "still_coming_reply_s": 3600}}
     )
     assert r.status_code == 200, r.text
+
+
+async def test_queue_open_close(owner_client, session, clock):
+    r = await owner_client.post(f"{B}/queue/close")
+    assert r.status_code == 200 and r.json()["is_open"] is False
+    q = (await session.scalars(select(Queue))).one()
+    assert q.date == date(2026, 11, 23) and q.is_open is False
+    r = await owner_client.post(f"{B}/queue/open")
+    assert r.json()["is_open"] is True
+    session.expire_all()
+    assert len((await session.scalars(select(Queue))).all()) == 1
+    assert (await session.scalars(select(Queue))).one().is_open is True
+
+
+async def _today_queue_id(session) -> uuid.UUID:
+    session.expire_all()
+    return (await session.scalars(select(Queue.id))).one()
