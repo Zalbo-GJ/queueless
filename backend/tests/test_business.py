@@ -63,3 +63,22 @@ async def test_patch_and_delete_service(owner_client):
     assert r.status_code == 200 and r.json()["is_active"] is False
     r = await owner_client.get(f"{B}/services")
     assert {s["id"]: s["is_active"] for s in r.json()}[svc["id"]] is False
+
+
+async def test_counter_patch_delete_and_foreign_services(owner_client, make_owner, app):
+    svc = await _service(owner_client)
+    svc2 = await _service(owner_client, "Two", "B")
+    c = (
+        await owner_client.post(f"{B}/counters", json={"name": "D", "service_ids": [svc["id"]]})
+    ).json()
+    r = await owner_client.patch(
+        f"{B}/counters/{c['id']}", json={"name": "D2", "service_ids": [svc2["id"]]}
+    )
+    assert r.json()["name"] == "D2" and r.json()["service_ids"] == [svc2["id"]]
+    r = await owner_client.post(
+        f"{B}/counters", json={"name": "X", "service_ids": [str(uuid.uuid4())]}
+    )
+    assert r.status_code == 422
+    r = await owner_client.delete(f"{B}/counters/{c['id']}")
+    assert r.status_code == 200
+    assert (await owner_client.get(f"{B}/counters")).json() == []
