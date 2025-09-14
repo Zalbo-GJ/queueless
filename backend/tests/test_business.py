@@ -82,3 +82,27 @@ async def test_counter_patch_delete_and_foreign_services(owner_client, make_owne
     r = await owner_client.delete(f"{B}/counters/{c['id']}")
     assert r.status_code == 200
     assert (await owner_client.get(f"{B}/counters")).json() == []
+
+
+async def test_other_business_resources_404(owner_client, make_owner, app):
+    import httpx
+
+    svc = await _service(owner_client)
+    c = (
+        await owner_client.post(f"{B}/counters", json={"name": "D", "service_ids": [svc["id"]]})
+    ).json()
+    other = await make_owner(email="o2@test.dev", business_name="Other Biz")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as c2:
+        r = await c2.post(
+            "/api/auth/login", json={"email": other.email, "password": other.password}
+        )
+        assert r.status_code == 200
+        assert (await c2.patch(f"{B}/services/{svc['id']}", json={"name": "z"})).status_code == 404
+        assert (await c2.delete(f"{B}/services/{svc['id']}")).status_code == 404
+        assert (await c2.patch(f"{B}/counters/{c['id']}", json={"name": "z"})).status_code == 404
+        assert (await c2.delete(f"{B}/counters/{c['id']}")).status_code == 404
+        r = await c2.post(f"{B}/counters", json={"name": "X", "service_ids": [svc["id"]]})
+        assert r.status_code == 422
+        assert (await c2.get(f"{B}/services")).json() == []
