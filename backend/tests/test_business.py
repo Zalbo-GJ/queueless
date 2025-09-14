@@ -29,3 +29,11 @@ async def test_owner_creates_service_and_counter(owner_client):
     assert r.json()[0]["service_ids"] == [svc["id"]]
     r = await owner_client.get(f"{B}/services")
     assert [s["id"] for s in r.json()] == [svc["id"]]
+
+
+async def test_duplicate_prefix_409(owner_client):
+    await _service(owner_client)
+    r = await owner_client.post(
+        f"{B}/services", json={"name": "Other", "prefix": "A", "default_duration_s": 300}
+    )
+    assert r.status_code == 409 and r.json()["detail"] == "prefix_taken"
