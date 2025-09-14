@@ -135,3 +135,10 @@ async def test_owner_adds_staff_with_temp_password(owner_client, client):
     r = await owner_client.get(f"{B}/staff")
     assert {s["email"] for s in r.json()} == {"owner@test.dev", "new@test.dev"}
     assert {s["role"] for s in r.json()} == {"owner", "staff"}
+
+
+async def test_staff_email_taken_409(owner_client):
+    r = await owner_client.post(
+        f"{B}/staff", json={"email": "owner@test.dev", "temp_password": "temppass123"}
+    )
+    assert r.status_code == 409 and r.json()["detail"] == "email_taken"
