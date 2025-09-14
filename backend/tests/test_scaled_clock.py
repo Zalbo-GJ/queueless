@@ -358,3 +358,20 @@ async def test_expire_stale_survives_corrupt_sim(
     await session.commit()
     assert affected == [healthy.queue_id]
     assert (await _fresh(session, Ticket, healthy.id)).status == TicketStatus.EXPIRED
+
+
+async def test_tick_active_survives_corrupt_sim(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    biz: Business,
+    svc_a: Service,
+    fake_publisher: FakePublisher,
+) -> None:
+    today = FixedClock(datetime(2026, 11, 20, 10, 0, tzinfo=UTC))
+    await _corrupt_business(session, today)
+    healthy = await join_queue(session, biz, svc_a.id, "Bob", None, today)
+    await session.commit()
+
+    sched = RecordingScheduler()
+    await tick_active(_ctx(sessionmaker, today, sched, fake_publisher))
+    assert sched.calls == [("process_queue", (str(healthy.queue_id),), 0.0, None)]
