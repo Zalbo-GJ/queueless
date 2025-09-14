@@ -142,3 +142,22 @@ async def test_staff_email_taken_409(owner_client):
         f"{B}/staff", json={"email": "owner@test.dev", "temp_password": "temppass123"}
     )
     assert r.status_code == 409 and r.json()["detail"] == "email_taken"
+
+
+async def test_get_and_patch_business(owner_client):
+    r = await owner_client.get(B)
+    assert r.json()["name"] == "City Clinic" and r.json()["settings"]["skip_places"] == 3
+    hours = {"mon": [["08:00", "12:00"], ["13:00", "16:00"]], "sun": []}
+    r = await owner_client.patch(
+        B,
+        json={
+            "name": "New",
+            "timezone": "Europe/Kyiv",
+            "opening_hours": hours,
+            "settings": {"grace_period_s": 120, "skip_places": 2},
+        },
+    )
+    assert r.status_code == 200, r.text
+    got = (await owner_client.get(B)).json()
+    assert got["name"] == "New" and got["timezone"] == "Europe/Kyiv"
+    assert got["opening_hours"] == hours and got["settings"]["grace_period_s"] == 120
