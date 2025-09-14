@@ -181,3 +181,13 @@ async def test_patch_business_validation(owner_client):
     ]
     for body in bad:
         assert (await owner_client.patch(B, json=body)).status_code == 422, body
+
+
+async def test_settings_upper_bounds(owner_client):
+    r = await owner_client.patch(B, json={"settings": {"still_coming_unseen_s": 86401}})
+    assert r.status_code == 422
+    assert "still_coming_unseen_s must be at most 86400" in r.text
+    r = await owner_client.patch(
+        B, json={"settings": {"still_coming_unseen_s": 86400, "still_coming_reply_s": 3600}}
+    )
+    assert r.status_code == 200, r.text
