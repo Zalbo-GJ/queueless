@@ -389,3 +389,35 @@ async def move_back(
         at=clock.now(),
     )
     return moved
+
+
+async def confirm_still_coming(session: AsyncSession, token: str, clock: Clock) -> Ticket:
+    """Customer answered "Still coming?": mark seen and clear any pending check.
+
+    Locks the ticket so a confirm racing still_coming_timeout is serialized. Also allowed after
+    a timeout already moved the ticket back — it then only refreshes last_seen_at.
+    """
+    ticket = (
+        await session.execute(
+            select(Ticket)
+            .where(Ticket.token == token)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if ticket is None:
+        raise NotFound()
+    if ticket.status != TicketStatus.WAITING:
+        raise InvalidTransition()
+    ticket.last_seen_at = clock.now()
+    ticket.still_coming_requested_at = None
+    await session.flush()
+    return ticket
+
+
+async def _peek_ticket(session: AsyncSession, token: str) -> Any:
+    return (
+        await session.execute(
+            select(Ticket.id, Ticket.counter_id, Ticket.status).where(Ticket.token == token)
+        )
+    ).one_or_none()
