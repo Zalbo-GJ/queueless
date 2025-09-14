@@ -91,3 +91,9 @@ async def test_me_requires_cookie(client: httpx.AsyncClient) -> None:
     assert (await client.get("/api/auth/me")).status_code == 401
     client.cookies.set("ql_session", "garbage")
     assert (await client.get("/api/auth/me")).status_code == 401
+
+
+async def test_logout_clears_cookie(owner_client: httpx.AsyncClient) -> None:
+    assert (await owner_client.get("/api/auth/me")).status_code == 200
+    assert (await owner_client.post("/api/auth/logout")).status_code == 200
+    assert (await owner_client.get("/api/auth/me")).status_code == 401
