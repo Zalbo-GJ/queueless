@@ -108,3 +108,49 @@ async def join_queue(
         now,
     )
     return ticket
+
+
+# ---- counter helpers ----
+
+
+async def _lock_counter(session: AsyncSession, counter: Counter) -> Counter:
+    locked = (
+        await session.execute(
+            select(Counter)
+            .where(Counter.id == counter.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    await _heal_current_ticket(session, locked)
+    return locked
+
+
+async def _heal_current_ticket(session: AsyncSession, counter: Counter) -> None:
+    """Clear a current_ticket_id that no longer points at this counter's active ticket.
+
+    Caller holds the counter lock, so nothing can make that ticket active *here* meanwhile.
+    """
+    if counter.current_ticket_id is None:
+        return
+    ticket = (
+        await session.execute(
+            select(Ticket)
+            .where(Ticket.id == counter.current_ticket_id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if (
+        ticket is not None
+        and ticket.status in (TicketStatus.CALLED, TicketStatus.SERVING)
+        and ticket.counter_id == counter.id
+    ):
+        return
+    log.warning(
+        "counter %s had stale current_ticket_id %s (status=%s); clearing it",
+        counter.id,
+        counter.current_ticket_id,
+        None if ticket is None else ticket.status.value,
+    )
+    counter.current_ticket_id = None
+    await session.flush()
