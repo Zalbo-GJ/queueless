@@ -263,3 +263,32 @@ async def test_grace_job_uses_sandbox_clock(
     t = await _fresh(session, Ticket, t.id)
     assert t.status == TicketStatus.NO_SHOW
     assert t.finished_at == SIM_ANCHOR + timedelta(seconds=180)
+
+
+# ---- fix round 1: validation and isolation ----
+
+
+def test_sim_settings_rejects_naive_anchor_and_bad_scale() -> None:
+    naive = datetime(2026, 11, 21, 12, 0)
+    with pytest.raises(ValueError):
+        sim_settings(10, naive, SIM_ANCHOR)
+    with pytest.raises(ValueError):
+        sim_settings(10, REAL_ANCHOR, naive)
+    for bad in (0, -1):
+        with pytest.raises(ValueError):
+            sim_settings(bad, REAL_ANCHOR, SIM_ANCHOR)
+
+
+@pytest.mark.parametrize(
+    "sim",
+    [
+        {**sim_settings(10, REAL_ANCHOR, SIM_ANCHOR), "real_anchor": "x"},
+        {**sim_settings(10, REAL_ANCHOR, SIM_ANCHOR), "real_anchor": "2026-11-21T12:00:00"},
+        {**sim_settings(10, REAL_ANCHOR, SIM_ANCHOR), "scale": 0},
+        {k: v for k, v in sim_settings(10, REAL_ANCHOR, SIM_ANCHOR).items() if k != "scale"},
+        "on",
+    ],
+)
+def test_business_clock_rejects_malformed_sim(sim: object) -> None:
+    with pytest.raises(ValueError):
+        business_clock(FixedClock(REAL_ANCHOR), Business(settings={"sim": sim}))
