@@ -109,3 +109,27 @@ async def test_staff_must_change_password_before_console(
     assert r.status_code == 403 and r.json()["detail"] == "password_change_required"
     me = await client.get("/api/auth/me")
     assert me.status_code == 200 and me.json()["must_change_password"] is True
+
+
+async def test_change_password_unlocks_console(client: httpx.AsyncClient, make_staff) -> None:
+    acct = await make_staff()
+    await client.post("/api/auth/login", json={"email": acct.email, "password": acct.password})
+    bad = await client.post(
+        "/api/auth/change-password",
+        json={"current_password": "wrong", "new_password": "newpass123"},
+    )
+    assert bad.status_code == 400 and bad.json()["detail"] == "invalid_credentials"
+    short = await client.post(
+        "/api/auth/change-password",
+        json={"current_password": acct.password, "new_password": "short"},
+    )
+    assert short.status_code == 422
+    ok = await client.post(
+        "/api/auth/change-password",
+        json={"current_password": acct.password, "new_password": "newpass123"},
+    )
+    assert ok.status_code == 200
+    assert (await client.get("/api/console/snapshot")).status_code == 200
+    client.cookies.clear()
+    r = await client.post("/api/auth/login", json={"email": acct.email, "password": "newpass123"})
+    assert r.status_code == 200 and r.json()["must_change_password"] is False
