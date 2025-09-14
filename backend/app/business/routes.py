@@ -169,3 +169,76 @@ async def patch_service(
     await session.commit()
     await publisher.queue_changed(queue_id, CONFIG_CHANGED)
     return svc
+
+
+@router.delete("/services/{service_id}", response_model=ServiceOut)
+async def delete_service(
+    service_id: uuid.UUID,
+    m: Membership = Depends(require_owner),
+    session: AsyncSession = Depends(get_session),
+    clock: Clock = Depends(get_clock),
+    publisher: Publisher = Depends(get_publisher),
+) -> Service:
+    svc = await _get_service(session, m, service_id)
+    svc.is_active = False
+    queue_id = await _today_queue_id(session, m, clock)
+    await session.commit()
+    await publisher.queue_changed(queue_id, CONFIG_CHANGED)
+    return svc
+
+
+# ---- counters ----
+
+
+async def _check_services(
+    session: AsyncSession, m: Membership, service_ids: list[uuid.UUID]
+) -> list[uuid.UUID]:
+    ids = list(dict.fromkeys(service_ids))
+    if ids:
+        found = set(
+            await session.scalars(
+                select(Service.id).where(Service.business_id == m.business_id, Service.id.in_(ids))
+            )
+        )
+        if found != set(ids):
+            raise HTTPException(422, "invalid_service_ids")
+    return ids
+
+
+async def _service_ids(
+    session: AsyncSession, counter_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, list[uuid.UUID]]:
+    out: dict[uuid.UUID, list[uuid.UUID]] = {cid: [] for cid in counter_ids}
+    if counter_ids:
+        rows = await session.execute(
+            select(CounterService.counter_id, CounterService.service_id)
+            .where(CounterService.counter_id.in_(counter_ids))
+            .order_by(CounterService.service_id)
+        )
+        for cid, sid in rows:
+            out[cid].append(sid)
+    return out
+
+
+def _counter_out(c: Counter, service_ids: list[uuid.UUID]) -> CounterOut:
+    return CounterOut(id=c.id, name=c.name, status=c.status.value, service_ids=service_ids)
+
+
+async def _get_counter(session: AsyncSession, m: Membership, counter_id: uuid.UUID) -> Counter:
+    c = await session.get(Counter, counter_id)
+    if c is None or c.business_id != m.business_id:
+        raise HTTPException(404, "not_found")
+    return c
+
+
+@router.get("/counters", response_model=list[CounterOut])
+async def list_counters(
+    m: Membership = Depends(require_owner), session: AsyncSession = Depends(get_session)
+) -> list[CounterOut]:
+    counters = list(
+        await session.scalars(
+            select(Counter).where(Counter.business_id == m.business_id).order_by(Counter.created_at)
+        )
+    )
+    sids = await _service_ids(session, [c.id for c in counters])
+    return [_counter_out(c, sids[c.id]) for c in counters]
