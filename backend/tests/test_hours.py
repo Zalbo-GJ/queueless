@@ -14,3 +14,10 @@ def test_hours_uses_business_timezone():
 def test_interval_is_half_open():
     assert is_within_hours(HOURS, "UTC", datetime(2026, 11, 23, 9, 0, tzinfo=UTC))
     assert not is_within_hours(HOURS, "UTC", datetime(2026, 11, 23, 17, 0, tzinfo=UTC))
+
+
+def test_missing_or_empty_day_is_closed():
+    assert not is_within_hours(HOURS, "UTC", datetime(2026, 11, 24, 12, 0, tzinfo=UTC))  # tue []
+    assert not is_within_hours(
+        HOURS, "UTC", datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
+    )  # wed missing
