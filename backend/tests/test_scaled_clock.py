@@ -238,3 +238,28 @@ async def test_tick_active_includes_sandbox_queue(
     sched = RecordingScheduler()
     await tick_active(_ctx(sessionmaker, base, sched, fake_publisher))
     assert ("process_queue", (str(t.queue_id),), 0.0, None) in sched.calls
+
+
+async def test_grace_job_uses_sandbox_clock(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    sandbox: Sandbox,
+    fake_publisher: FakePublisher,
+) -> None:
+    base = FixedClock(REAL_ANCHOR)
+    sim = business_clock(base, sandbox.biz)
+    t = await join_queue(session, sandbox.biz, sandbox.svc.id, "Ann", None, sim)
+    await call_next(session, sandbox.counter, "user:x", sim)
+    await session.commit()
+    t = await _fresh(session, Ticket, t.id)
+    assert t.called_at == SIM_ANCHOR
+
+    base.advance(18)  # 180 simulated seconds: the grace period
+    await grace_expiry(
+        _ctx(sessionmaker, base, RecordingScheduler(), fake_publisher),
+        str(t.id),
+        SIM_ANCHOR.isoformat(),
+    )
+    t = await _fresh(session, Ticket, t.id)
+    assert t.status == TicketStatus.NO_SHOW
+    assert t.finished_at == SIM_ANCHOR + timedelta(seconds=180)
