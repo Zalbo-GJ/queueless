@@ -85,3 +85,9 @@ async def test_login_wrong_password_401(client: httpx.AsyncClient, make_owner) -
     assert r.status_code == 401 and r.json()["detail"] == "invalid_credentials"
     r = await client.post("/api/auth/login", json={"email": "no@one.test", "password": "x" * 9})
     assert r.status_code == 401 and r.json()["detail"] == "invalid_credentials"
+
+
+async def test_me_requires_cookie(client: httpx.AsyncClient) -> None:
+    assert (await client.get("/api/auth/me")).status_code == 401
+    client.cookies.set("ql_session", "garbage")
+    assert (await client.get("/api/auth/me")).status_code == 401
