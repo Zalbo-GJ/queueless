@@ -101,3 +101,71 @@ async def patch_business(
     await session.commit()
     await publisher.queue_changed(queue_id, CONFIG_CHANGED)
     return _biz_out(biz)
+
+
+# ---- services ----
+
+
+async def _get_service(session: AsyncSession, m: Membership, service_id: uuid.UUID) -> Service:
+    svc = await session.get(Service, service_id)
+    if svc is None or svc.business_id != m.business_id:
+        raise HTTPException(404, "not_found")
+    return svc
+
+
+async def _prefix_taken(
+    session: AsyncSession, business_id: uuid.UUID, prefix: str, exclude: uuid.UUID | None = None
+) -> bool:
+    q = select(Service.id).where(Service.business_id == business_id, Service.prefix == prefix)
+    if exclude is not None:
+        q = q.where(Service.id != exclude)
+    return await session.scalar(q.limit(1)) is not None
+
+
+@router.get("/services", response_model=list[ServiceOut])
+async def list_services(
+    m: Membership = Depends(require_owner), session: AsyncSession = Depends(get_session)
+) -> list[Service]:
+    rows = await session.scalars(
+        select(Service).where(Service.business_id == m.business_id).order_by(Service.created_at)
+    )
+    return list(rows)
+
+
+@router.post("/services", response_model=ServiceOut, status_code=201)
+async def create_service(
+    body: ServiceIn,
+    m: Membership = Depends(require_owner),
+    session: AsyncSession = Depends(get_session),
+    clock: Clock = Depends(get_clock),
+    publisher: Publisher = Depends(get_publisher),
+) -> Service:
+    if await _prefix_taken(session, m.business_id, body.prefix):
+        raise HTTPException(409, "prefix_taken")
+    svc = Service(business_id=m.business_id, **body.model_dump())
+    session.add(svc)
+    queue_id = await _today_queue_id(session, m, clock)
+    await session.commit()
+    await publisher.queue_changed(queue_id, CONFIG_CHANGED)
+    return svc
+
+
+@router.patch("/services/{service_id}", response_model=ServiceOut)
+async def patch_service(
+    service_id: uuid.UUID,
+    body: ServicePatch,
+    m: Membership = Depends(require_owner),
+    session: AsyncSession = Depends(get_session),
+    clock: Clock = Depends(get_clock),
+    publisher: Publisher = Depends(get_publisher),
+) -> Service:
+    svc = await _get_service(session, m, service_id)
+    data = body.model_dump(exclude_unset=True, exclude_none=True)
+    if "prefix" in data and await _prefix_taken(session, m.business_id, data["prefix"], svc.id):
+        raise HTTPException(409, "prefix_taken")
+    for k, v in data.items():
+        setattr(svc, k, v)
+    queue_id = await _today_queue_id(session, m, clock)
+    await session.commit()
+    await publisher.queue_changed(queue_id, CONFIG_CHANGED)
+    return svc
