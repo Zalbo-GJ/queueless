@@ -50,3 +50,8 @@ async def test_signup_unknown_timezone_422(client: httpx.AsyncClient) -> None:
     r = await client.post("/api/auth/signup", json={**SIGNUP, "timezone": "Mars/Olympus_Mons"})
     assert r.status_code == 422
     assert (await client.post("/api/auth/login", json=SIGNUP)).status_code == 401
+
+
+async def test_signup_short_password_422(client: httpx.AsyncClient) -> None:
+    r = await client.post("/api/auth/signup", json=SIGNUP | {"password": "short"})
+    assert r.status_code == 422
