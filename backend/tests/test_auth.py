@@ -77,3 +77,11 @@ async def test_login_ok_and_email_normalised(client: httpx.AsyncClient, make_own
     assert r.status_code == 200
     assert r.json()["must_change_password"] is False
     assert (await client.get("/api/auth/me")).status_code == 200
+
+
+async def test_login_wrong_password_401(client: httpx.AsyncClient, make_owner) -> None:
+    acct = await make_owner()
+    r = await client.post("/api/auth/login", json={"email": acct.email, "password": "wrongwrong"})
+    assert r.status_code == 401 and r.json()["detail"] == "invalid_credentials"
+    r = await client.post("/api/auth/login", json={"email": "no@one.test", "password": "x" * 9})
+    assert r.status_code == 401 and r.json()["detail"] == "invalid_credentials"
