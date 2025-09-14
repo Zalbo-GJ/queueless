@@ -48,3 +48,18 @@ async def test_service_validation(owner_client):
         {"name": "x", "prefix": "A", "default_duration_s": 7201},
     ):
         assert (await owner_client.post(f"{B}/services", json=body)).status_code == 422, body
+
+
+async def test_patch_and_delete_service(owner_client):
+    svc = await _service(owner_client)
+    r = await owner_client.patch(
+        f"{B}/services/{svc['id']}", json={"name": "Visa", "default_duration_s": 900}
+    )
+    assert r.status_code == 200 and r.json()["name"] == "Visa"
+    other = await _service(owner_client, "Two", "B")
+    r = await owner_client.patch(f"{B}/services/{other['id']}", json={"prefix": "A"})
+    assert r.status_code == 409
+    r = await owner_client.delete(f"{B}/services/{svc['id']}")
+    assert r.status_code == 200 and r.json()["is_active"] is False
+    r = await owner_client.get(f"{B}/services")
+    assert {s["id"]: s["is_active"] for s in r.json()}[svc["id"]] is False
