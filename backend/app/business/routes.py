@@ -333,3 +333,79 @@ async def list_staff(
         )
         for u, mem in rows
     ]
+
+
+@router.post("/staff", response_model=StaffOut, status_code=201)
+async def create_staff(
+    body: StaffIn,
+    m: Membership = Depends(require_owner),
+    session: AsyncSession = Depends(get_session),
+) -> StaffOut:
+    email = body.email.strip().lower()
+    if await session.scalar(select(User.id).where(User.email == email)):
+        raise HTTPException(409, "email_taken")
+    user = User(
+        email=email, password_hash=hash_password(body.temp_password), must_change_password=True
+    )
+    session.add(user)
+    try:
+        await session.flush()
+        session.add(Membership(user_id=user.id, business_id=m.business_id, role=Role.STAFF))
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        raise HTTPException(409, "email_taken") from None
+    return StaffOut(user_id=user.id, email=email, role="staff", must_change_password=True)
+
+
+# ---- queue open/close ----
+
+
+async def _set_open(
+    session: AsyncSession, m: Membership, clock: Clock, publisher: Publisher, is_open: bool
+) -> dict[str, Any]:
+    biz = await _business(session, m)
+    q = await get_or_create_today_queue(session, biz, business_clock(clock, biz))
+    q.is_open = is_open
+    out = {"date": q.date.isoformat(), "is_open": q.is_open}
+    queue_id = q.id
+    await session.commit()
+    await publisher.queue_changed(queue_id, "queue_open" if is_open else "queue_closed")
+    return out
+
+
+@router.post("/queue/open")
+async def open_queue(
+    m: Membership = Depends(require_owner),
+    session: AsyncSession = Depends(get_session),
+    clock: Clock = Depends(get_clock),
+    publisher: Publisher = Depends(get_publisher),
+) -> dict[str, Any]:
+    return await _set_open(session, m, clock, publisher, True)
+
+
+@router.post("/queue/close")
+async def close_queue(
+    m: Membership = Depends(require_owner),
+    session: AsyncSession = Depends(get_session),
+    clock: Clock = Depends(get_clock),
+    publisher: Publisher = Depends(get_publisher),
+) -> dict[str, Any]:
+    return await _set_open(session, m, clock, publisher, False)
+
+
+@router.post("/queue/close-and-cancel")
+async def close_and_cancel_queue(
+    m: Membership = Depends(require_owner),
+    session: AsyncSession = Depends(get_session),
+    clock: Clock = Depends(get_clock),
+    publisher: Publisher = Depends(get_publisher),
+) -> dict[str, Any]:
+    biz = await _business(session, m)
+    clock = business_clock(clock, biz)
+    queue = await get_or_create_today_queue(session, biz, clock)
+    queue_id = queue.id
+    cancelled = await close_and_cancel(session, biz, f"user:{m.user_id}", clock)
+    await session.commit()
+    await publisher.queue_changed(queue_id, "queue_closed")
+    return {"is_open": False, "cancelled": cancelled}
