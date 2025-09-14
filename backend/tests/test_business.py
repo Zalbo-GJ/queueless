@@ -1,0 +1,31 @@
+import uuid
+from datetime import date
+
+from sqlalchemy import select
+
+from app.business.schemas import DEFAULT_SETTINGS, setting
+from app.models import Business, Queue
+
+B = "/api/business"
+
+
+async def _service(c, name="Passport", prefix="A", dur=600):
+    r = await c.post(
+        f"{B}/services", json={"name": name, "prefix": prefix, "default_duration_s": dur}
+    )
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+async def test_owner_creates_service_and_counter(owner_client):
+    svc = await _service(owner_client)
+    assert svc["prefix"] == "A" and svc["is_active"] is True
+    r = await owner_client.post(
+        f"{B}/counters", json={"name": "Desk 1", "service_ids": [svc["id"]]}
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["service_ids"] == [svc["id"]]
+    r = await owner_client.get(f"{B}/counters")
+    assert r.json()[0]["service_ids"] == [svc["id"]]
+    r = await owner_client.get(f"{B}/services")
+    assert [s["id"] for s in r.json()] == [svc["id"]]
