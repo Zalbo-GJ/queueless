@@ -16,3 +16,11 @@ def test_password_hash_roundtrip() -> None:
     h = hash_password("secret123")
     assert h != "secret123" and verify_password("secret123", h)
     assert not verify_password("nope", h)
+
+
+def test_session_token_roundtrip() -> None:
+    import uuid
+
+    s = Settings(database_url="x", redis_url="y", jwt_secret="k" * 32)
+    uid = uuid.uuid4()
+    assert decode_session(encode_session(uid, s), s) == uid
