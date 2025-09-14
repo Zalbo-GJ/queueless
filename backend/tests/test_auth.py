@@ -67,3 +67,13 @@ async def test_duplicate_business_name_gets_suffixed_slug(
     client.cookies.clear()
     r = await client.post("/api/auth/signup", json=SIGNUP | {"email": "b@x.test"})
     assert r.json()["business"]["slug"] == "city-clinic-3"
+
+
+async def test_login_ok_and_email_normalised(client: httpx.AsyncClient, make_owner) -> None:
+    acct = await make_owner(email="owner@test.dev")
+    r = await client.post(
+        "/api/auth/login", json={"email": "  Owner@Test.dev ", "password": acct.password}
+    )
+    assert r.status_code == 200
+    assert r.json()["must_change_password"] is False
+    assert (await client.get("/api/auth/me")).status_code == 200
