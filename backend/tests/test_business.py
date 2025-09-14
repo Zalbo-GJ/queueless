@@ -215,3 +215,16 @@ async def test_queue_open_close_publish_after_commit(owner_client, session, cloc
     await owner_client.post(f"{B}/queue/open")
     qid = await _today_queue_id(session)
     assert fake_publisher.calls == [(qid, "queue_closed"), (qid, "queue_open")]
+
+
+async def test_config_edits_publish_config_changed(owner_client, session, clock, fake_publisher):
+    svc = await _service(owner_client)
+    await owner_client.patch(f"{B}/services/{svc['id']}", json={"name": "Visa"})
+    r = await owner_client.post(f"{B}/counters", json={"name": "D1", "service_ids": [svc["id"]]})
+    cid = r.json()["id"]
+    await owner_client.patch(f"{B}/counters/{cid}", json={"name": "D2"})
+    await owner_client.delete(f"{B}/counters/{cid}")
+    await owner_client.delete(f"{B}/services/{svc['id']}")
+    await owner_client.patch(B, json={"settings": {"skip_places": 2}})
+    qid = await _today_queue_id(session)
+    assert fake_publisher.calls == [(qid, "config_changed")] * 7
