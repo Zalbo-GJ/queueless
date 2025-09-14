@@ -232,3 +232,69 @@ async def call_next(
         called_at,
     )
     return ticket
+
+
+async def start_service(
+    session: AsyncSession, counter: Counter, actor: str, clock: Clock
+) -> Ticket:
+    counter = await _lock_counter(session, counter)
+    ticket = await _active_ticket(session, counter)
+    if ticket.status != TicketStatus.CALLED:
+        raise InvalidTransition()
+    ticket.status = TicketStatus.SERVING
+    ticket.started_at = clock.now()
+    ticket.served_by_user_id = _user_id(actor)
+    await session.flush()
+    await record_event(session, ticket.queue_id, ticket.id, "started", actor, at=clock.now())
+    return ticket
+
+
+async def finish_service(
+    session: AsyncSession, counter: Counter, actor: str, clock: Clock
+) -> Ticket:
+    counter = await _lock_counter(session, counter)
+    ticket = await _active_ticket(session, counter)
+    if ticket.status != TicketStatus.SERVING or ticket.started_at is None:
+        raise InvalidTransition()
+    now = clock.now()
+    ticket.status = TicketStatus.DONE
+    ticket.finished_at = now
+    counter.current_ticket_id = None
+    duration = max(0.0, (now - ticket.started_at).total_seconds())
+    svc = await session.get(Service, ticket.service_id, with_for_update=True)
+    assert svc is not None
+    svc.ewma_mean_s, svc.ewma_var_s, svc.completions_count = update_ewma(
+        svc.ewma_mean_s, svc.ewma_var_s, svc.completions_count, duration
+    )
+    await session.flush()
+    await record_event(
+        session,
+        ticket.queue_id,
+        ticket.id,
+        "finished",
+        actor,
+        payload={"duration_s": duration},
+        at=clock.now(),
+    )
+    return ticket
+
+
+async def mark_no_show(session: AsyncSession, counter: Counter, actor: str, clock: Clock) -> Ticket:
+    counter = await _lock_counter(session, counter)
+    ticket = await _active_ticket(session, counter)
+    if ticket.status != TicketStatus.CALLED:
+        raise InvalidTransition()
+    ticket.status = TicketStatus.NO_SHOW
+    ticket.finished_at = clock.now()
+    counter.current_ticket_id = None
+    await session.flush()
+    await record_event(session, ticket.queue_id, ticket.id, "no_show", actor, at=clock.now())
+    await notify(
+        session,
+        ticket,
+        NotificationKind.NO_SHOW,
+        "no_show",
+        message(NotificationKind.NO_SHOW),
+        clock.now(),
+    )
+    return ticket
