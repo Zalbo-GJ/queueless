@@ -266,3 +266,11 @@ async def test_settings_rejects_bad_new_key(owner_client):
     ):
         r = await owner_client.patch(B, json={"settings": body})
         assert r.status_code == 422, body
+
+
+async def test_setting_falls_back_to_default():
+    biz = Business(slug="x", name="X", timezone="UTC", opening_hours={}, settings={})
+    assert setting(biz, "still_coming_position") == 2
+    biz.settings = {"leave_buffer_min": 9}
+    assert setting(biz, "leave_buffer_min") == 9
+    assert setting(biz, "grace_period_s") == DEFAULT_SETTINGS["grace_period_s"]
