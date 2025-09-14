@@ -255,3 +255,14 @@ async def test_settings_accepts_new_keys(owner_client):
     assert r.status_code == 200, r.text
     got = (await owner_client.get(B)).json()["settings"]
     assert got["still_coming_reply_s"] == 120 and got["leave_buffer_min"] == 10
+
+
+async def test_settings_rejects_bad_new_key(owner_client):
+    for body in (
+        {"leave_buffer_min": 0},
+        {"still_coming_position": -1},
+        {"still_coming_unseen_s": "5"},
+        {"still_coming_reply_s": True},
+    ):
+        r = await owner_client.patch(B, json={"settings": body})
+        assert r.status_code == 422, body
