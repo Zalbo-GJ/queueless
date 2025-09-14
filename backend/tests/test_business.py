@@ -228,3 +228,13 @@ async def test_config_edits_publish_config_changed(owner_client, session, clock,
     await owner_client.patch(B, json={"settings": {"skip_places": 2}})
     qid = await _today_queue_id(session)
     assert fake_publisher.calls == [(qid, "config_changed")] * 7
+
+
+async def test_failed_config_edit_does_not_publish(owner_client, clock, fake_publisher):
+    await _service(owner_client)
+    fake_publisher.calls.clear()
+    r = await owner_client.post(
+        f"{B}/services", json={"name": "Other", "prefix": "A", "default_duration_s": 300}
+    )
+    assert r.status_code == 409
+    assert fake_publisher.calls == []
