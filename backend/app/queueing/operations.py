@@ -298,3 +298,94 @@ async def mark_no_show(session: AsyncSession, counter: Counter, actor: str, cloc
         clock.now(),
     )
     return ticket
+
+
+async def recall(session: AsyncSession, counter: Counter, actor: str, clock: Clock) -> Ticket:
+    counter = await _lock_counter(session, counter)
+    ticket = await _active_ticket(session, counter)
+    if ticket.status != TicketStatus.CALLED:
+        raise InvalidTransition()
+    now = clock.now()
+    await record_event(session, ticket.queue_id, ticket.id, "recalled", actor, at=now)
+    # Re-notify the customer; the grace period is not restarted (called_at is kept).
+    await notify(
+        session,
+        ticket,
+        NotificationKind.YOUR_TURN,
+        f"recall:{now.isoformat()}",
+        message(NotificationKind.YOUR_TURN, counter=counter.name),
+        now,
+    )
+    return ticket
+
+
+async def skip(
+    session: AsyncSession,
+    counter: Counter,
+    actor: str,
+    clock: Clock,
+    places: int | None = None,
+) -> Ticket:
+    counter = await _lock_counter(session, counter)
+    ticket = await _active_ticket(session, counter)
+    if ticket.status != TicketStatus.CALLED:
+        raise InvalidTransition()
+    if places is None:
+        biz = await session.get(Business, counter.business_id)
+        assert biz is not None
+        places = int(biz.settings.get("skip_places", DEFAULT_SKIP_PLACES))
+    ticket.status = TicketStatus.WAITING
+    ticket.skip_count += 1
+    ticket.counter_id = None
+    ticket.called_at = None
+    counter.current_ticket_id = None
+    await move_back(session, ticket, places, actor, clock, event="skipped")
+    return ticket
+
+
+async def move_back(
+    session: AsyncSession,
+    ticket: Ticket,
+    places: int,
+    actor: str,
+    clock: Clock,
+    *,
+    event: str = "moved_back",
+) -> int:
+    """Reposition `ticket` up to `places` places back among the waiting tickets of its service.
+
+    Shared by staff Skip and the still-coming miss. Returns the number of places actually
+    moved: min(places, waiting same-service tickets behind it). Flushes and records `event`;
+    the caller holds the ticket lock and commits.
+    """
+    places = max(1, places)
+    keys = list(
+        await session.scalars(
+            select(Ticket.position_key)
+            .where(
+                Ticket.queue_id == ticket.queue_id,
+                Ticket.service_id == ticket.service_id,
+                Ticket.status == TicketStatus.WAITING,
+                Ticket.id != ticket.id,
+            )
+            .order_by(Ticket.position_key)
+        )
+    )
+    ahead = sum(1 for k in keys if k < ticket.position_key)
+    moved = min(places, len(keys) - ahead)
+    if moved > 0:
+        target = ahead + moved
+        before = keys[target - 1]
+        after = keys[target] if len(keys) > target else None
+        ticket.position_key = key_between(before, after)
+    await session.flush()
+    await record_event(
+        session,
+        ticket.queue_id,
+        ticket.id,
+        event,
+        actor,
+        payload={"places": moved},
+        at=clock.now(),
+    )
+    return moved
