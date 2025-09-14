@@ -133,3 +133,7 @@ async def test_change_password_unlocks_console(client: httpx.AsyncClient, make_s
     client.cookies.clear()
     r = await client.post("/api/auth/login", json={"email": acct.email, "password": "newpass123"})
     assert r.status_code == 200 and r.json()["must_change_password"] is False
+
+
+async def test_snapshot_requires_login(client: httpx.AsyncClient) -> None:
+    assert (await client.get("/api/console/snapshot")).status_code == 401
