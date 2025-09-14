@@ -344,3 +344,17 @@ async def _corrupt_business(session: AsyncSession, svc_clock: FixedClock) -> Tic
     bad.settings = {**DEFAULT_SETTINGS, "sim": {"real_anchor": "x"}}
     await session.commit()
     return t
+
+
+async def test_expire_stale_survives_corrupt_sim(
+    session: AsyncSession, biz: Business, svc_a: Service
+) -> None:
+    yesterday = FixedClock(datetime(2026, 11, 20, 10, 0, tzinfo=UTC))
+    await _corrupt_business(session, yesterday)
+    healthy = await join_queue(session, biz, svc_a.id, "Bob", None, yesterday)
+    await session.commit()
+
+    affected = await expire_stale(session, FixedClock(REAL_ANCHOR))
+    await session.commit()
+    assert affected == [healthy.queue_id]
+    assert (await _fresh(session, Ticket, healthy.id)).status == TicketStatus.EXPIRED
