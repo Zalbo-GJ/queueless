@@ -292,3 +292,10 @@ def test_sim_settings_rejects_naive_anchor_and_bad_scale() -> None:
 def test_business_clock_rejects_malformed_sim(sim: object) -> None:
     with pytest.raises(ValueError):
         business_clock(FixedClock(REAL_ANCHOR), Business(settings={"sim": sim}))
+
+
+def test_business_clock_requires_unscaled_base() -> None:
+    sb = Business(settings={"sim": sim_settings(10, REAL_ANCHOR, SIM_ANCHOR)})
+    scaled = business_clock(FixedClock(REAL_ANCHOR), sb)
+    with pytest.raises(TypeError):
+        business_clock(scaled, sb)
