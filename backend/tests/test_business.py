@@ -161,3 +161,23 @@ async def test_get_and_patch_business(owner_client):
     got = (await owner_client.get(B)).json()
     assert got["name"] == "New" and got["timezone"] == "Europe/Kyiv"
     assert got["opening_hours"] == hours and got["settings"]["grace_period_s"] == 120
+
+
+async def test_patch_business_validation(owner_client):
+    bad = [
+        {"timezone": "Mars/Base"},
+        {"opening_hours": {"funday": [["09:00", "10:00"]]}},
+        {"opening_hours": {"mon": [["10:00", "09:00"]]}},
+        {"opening_hours": {"mon": [["09:00", "09:00"]]}},
+        {"opening_hours": {"mon": [["9am", "10:00"]]}},
+        {"opening_hours": {"mon": [["09:00"]]}},
+        {"settings": {"grace_period_s": 0}},
+        {"settings": {"skip_places": -1}},
+        {"settings": {"skip_places": "3"}},
+        {"settings": {"skip_places": True}},
+        {"settings": {"grace_period_s": 3601}},
+        {"settings": {"skip_places": 51}},
+        {"settings": {"leave_buffer_min": 241}},
+    ]
+    for body in bad:
+        assert (await owner_client.patch(B, json=body)).status_code == 422, body
