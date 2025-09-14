@@ -313,3 +313,34 @@ async def test_patch_business_never_changes_sim(
     biz = await _fresh(session, Business, sandbox.biz.id)
     assert biz.settings["sim"] == stored
     assert biz.settings["skip_places"] == 4 and biz.settings["extra"] == 1
+
+
+async def test_patch_business_cannot_add_sim(
+    owner_client: httpx.AsyncClient, session: AsyncSession, clock: FixedClock
+) -> None:
+    r = await owner_client.patch(
+        "/api/business", json={"settings": {"sim": sim_settings(10, REAL_ANCHOR, SIM_ANCHOR)}}
+    )
+    assert r.status_code == 200, r.text
+    biz = await _fresh(session, Business, owner_client.account.business_id)  # type: ignore[attr-defined]
+    assert "sim" not in biz.settings
+
+
+async def _corrupt_business(session: AsyncSession, svc_clock: FixedClock) -> Ticket:
+    """A business whose settings["sim"] is broken, with an open ticket in a queue."""
+    bad = Business(
+        slug="corrupt",
+        name="Corrupt",
+        timezone="UTC",
+        opening_hours=_HOURS,
+        settings=dict(DEFAULT_SETTINGS),
+    )
+    session.add(bad)
+    await session.flush()
+    svc = Service(business_id=bad.id, name="X", prefix="X", default_duration_s=300)
+    session.add(svc)
+    await session.flush()
+    t = await join_queue(session, bad, svc.id, "Zed", None, svc_clock)
+    bad.settings = {**DEFAULT_SETTINGS, "sim": {"real_anchor": "x"}}
+    await session.commit()
+    return t
