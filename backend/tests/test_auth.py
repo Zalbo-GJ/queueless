@@ -24,3 +24,7 @@ def test_session_token_roundtrip() -> None:
     s = Settings(database_url="x", redis_url="y", jwt_secret="k" * 32)
     uid = uuid.uuid4()
     assert decode_session(encode_session(uid, s), s) == uid
+
+
+def test_slugify() -> None:
+    assert slugify("  City  Clinic!! ") == "city-clinic"
