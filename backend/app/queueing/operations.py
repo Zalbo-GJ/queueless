@@ -421,3 +421,89 @@ async def _peek_ticket(session: AsyncSession, token: str) -> Any:
             select(Ticket.id, Ticket.counter_id, Ticket.status).where(Ticket.token == token)
         )
     ).one_or_none()
+
+
+async def _try_cancel(
+    session: AsyncSession, token: str, clock: Clock, actor: str = "customer"
+) -> Ticket | None:
+    """One attempt; returns None if the peek went stale before the locks were taken."""
+    # Lock order must match counter operations: counter first, then ticket.
+    peek = await _peek_ticket(session, token)
+    if peek is None:
+        raise NotFound()
+    counter: Counter | None = None
+    if peek.status == TicketStatus.CALLED and peek.counter_id is not None:
+        counter = (
+            await session.execute(
+                select(Counter)
+                .where(Counter.id == peek.counter_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+    ticket = (
+        await session.execute(
+            select(Ticket)
+            .where(Ticket.id == peek.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    if ticket.status == TicketStatus.CALLED and ticket.counter_id != (
+        counter.id if counter is not None else None
+    ):
+        return None  # called/re-called by another counter after the peek: retry
+    if ticket.status not in (TicketStatus.WAITING, TicketStatus.CALLED):
+        raise InvalidTransition()
+    if counter is not None and counter.current_ticket_id == ticket.id:
+        counter.current_ticket_id = None
+    ticket.status = TicketStatus.CANCELLED
+    ticket.cancelled_at = clock.now()
+    await session.flush()
+    await record_event(session, ticket.queue_id, ticket.id, "cancelled", actor, at=clock.now())
+    return ticket
+
+
+async def cancel_by_token(
+    session: AsyncSession, token: str, clock: Clock, actor: str = "customer"
+) -> Ticket:
+    for _ in range(CANCEL_ATTEMPTS):
+        savepoint = await session.begin_nested()
+        try:
+            ticket = await _try_cancel(session, token, clock, actor)
+        except BaseException:
+            await savepoint.rollback()
+            raise
+        if ticket is not None:
+            await savepoint.commit()
+            return ticket
+        # Rolling back the savepoint releases the (wrong) counter lock before retrying.
+        await savepoint.rollback()
+    raise Conflict("try_again")
+
+
+async def set_counter_status(
+    session: AsyncSession,
+    counter: Counter,
+    status: CounterStatus,
+    actor: str,
+    clock: Clock,
+) -> Counter:
+    counter = await _lock_counter(session, counter)
+    if status != CounterStatus.OPEN and counter.current_ticket_id is not None:
+        current = await session.get(Ticket, counter.current_ticket_id)
+        if current is not None and current.status == TicketStatus.SERVING:
+            raise CounterBusy()
+    counter.status = status
+    await session.flush()
+    queue = await _queue_for(session, counter, clock)
+    await record_event(
+        session,
+        queue.id,
+        None,
+        f"counter_{status.value}",
+        actor,
+        payload={"counter_id": str(counter.id)},
+        at=clock.now(),
+    )
+    return counter
