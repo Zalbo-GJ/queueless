@@ -37,3 +37,14 @@ async def test_duplicate_prefix_409(owner_client):
         f"{B}/services", json={"name": "Other", "prefix": "A", "default_duration_s": 300}
     )
     assert r.status_code == 409 and r.json()["detail"] == "prefix_taken"
+
+
+async def test_service_validation(owner_client):
+    for body in (
+        {"name": "x", "prefix": "a", "default_duration_s": 600},
+        {"name": "x", "prefix": "ABC", "default_duration_s": 600},
+        {"name": "x", "prefix": "", "default_duration_s": 600},
+        {"name": "x", "prefix": "A", "default_duration_s": 29},
+        {"name": "x", "prefix": "A", "default_duration_s": 7201},
+    ):
+        assert (await owner_client.post(f"{B}/services", json=body)).status_code == 422, body
