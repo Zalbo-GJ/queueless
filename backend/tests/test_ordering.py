@@ -13,3 +13,7 @@ def test_key_between_only_before() -> None:
 
 def test_key_between_only_after() -> None:
     assert key_between(None, 5.0) == 4.0
+
+
+def test_key_between_none() -> None:
+    assert key_between(None, None) == 0.0
