@@ -22,3 +22,8 @@ def test_key_between_none() -> None:
 def test_key_for_join() -> None:
     t = datetime(2026, 11, 23, 10, 0, tzinfo=UTC)
     assert key_for_join(t) == t.timestamp()
+
+
+def test_display_code() -> None:
+    assert display_code("A", 42) == "A-042"
+    assert display_code("A", 1000) == "A-1000"
