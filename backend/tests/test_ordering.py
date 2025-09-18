@@ -17,3 +17,8 @@ def test_key_between_only_after() -> None:
 
 def test_key_between_none() -> None:
     assert key_between(None, None) == 0.0
+
+
+def test_key_for_join() -> None:
+    t = datetime(2026, 11, 23, 10, 0, tzinfo=UTC)
+    assert key_for_join(t) == t.timestamp()
