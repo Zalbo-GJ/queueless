@@ -67,3 +67,52 @@ class TicketRow(BaseModel):
     joined_at: datetime
     called_at: datetime | None
     skip_count: int
+
+
+class CounterRow(BaseModel):
+    id: uuid.UUID
+    name: str
+    status: CounterStatus
+    service_ids: list[uuid.UUID]
+    current: TicketRow | None
+
+
+class StaffSnapshot(BaseModel):
+    queue_id: uuid.UUID
+    is_open: bool
+    counters: list[CounterRow]
+    waiting: list[TicketRow]
+    grace_period_s: int
+    generated_at: datetime
+
+
+class ServiceInfo(BaseModel):
+    id: uuid.UUID
+    name: str
+    waiting: int
+    typical_wait: EtaOut | None  # range a ticket joining this service now would get
+
+
+class BusinessPublic(BaseModel):
+    name: str
+    is_open: bool
+    services: list[ServiceInfo]
+    demo: DemoClock | None = None
+
+
+class JoinIn(BaseModel):
+    service_id: uuid.UUID
+    customer_name: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)
+    ]
+    phone: str | None = Field(default=None, max_length=32)
+
+
+class JoinOut(BaseModel):
+    token: str
+    display_code: str
+    demo: DemoClock | None = None
+
+
+class TravelIn(BaseModel):
+    travel_time_min: int = Field(ge=0, le=240, strict=True)
