@@ -90,3 +90,94 @@ async def _load_inputs(
         for s in await session.scalars(select(Service).where(Service.business_id == biz_id))
     }
     return states, waiting, stats
+
+
+async def load_prediction(
+    session: AsyncSession, queue_id: uuid.UUID, clock: Clock
+) -> dict[uuid.UUID, TicketEta | None]:
+    states, waiting, stats = await _load_inputs(session, queue_id)
+    return predict_queue(clock.now(), states, waiting, stats)
+
+
+async def typical_waits(
+    session: AsyncSession, queue_id: uuid.UUID, clock: Clock
+) -> dict[uuid.UUID, EtaOut | None]:
+    """The ETA range a ticket joining each service right now would get (None: no counter)."""
+    states, waiting, stats = await _load_inputs(session, queue_id)
+    last_key = max((w.position_key for w in waiting), default=0.0) + 1.0
+    out: dict[uuid.UUID, EtaOut | None] = {}
+    for sid in stats:
+        probe = WaitingTicket(uuid.uuid4(), sid, last_key)
+        out[sid] = eta_out(predict_queue(clock.now(), states, [*waiting, probe], stats)[probe.id])
+    return out
+
+
+def minutes(seconds: float) -> int:
+    return max(0, round(seconds / 60))
+
+
+def eta_out(eta: TicketEta | None) -> EtaOut | None:
+    if eta is None:
+        return None
+    return EtaOut(
+        position=eta.position,
+        p10_min=minutes(eta.p10_s),
+        p50_min=minutes(eta.p50_s),
+        p90_min=minutes(eta.p90_s),
+    )
+
+
+def demo_clock(biz: Business, clock: Clock) -> DemoClock | None:
+    """The public `demo` field: None unless `biz` is a sandbox; `clock` is its business clock."""
+    sim = (biz.settings or {}).get("sim")
+    if not biz.is_demo or not isinstance(sim, dict):
+        return None
+    return DemoClock(sim_now=clock.now(), scale=sim["scale"])
+
+
+async def ticket_view(session: AsyncSession, token: str, clock: Clock) -> TicketView:
+    ticket = (await session.scalars(select(Ticket).where(Ticket.token == token))).first()
+    if ticket is None:
+        raise NotFound()
+    queue = await session.get(Queue, ticket.queue_id)
+    assert queue is not None
+    biz = await session.get(Business, queue.business_id)
+    assert biz is not None
+    svc = await session.get(Service, ticket.service_id)
+    assert svc is not None
+    eta: EtaOut | None = None
+    leave: datetime | None = None
+    if ticket.status == TicketStatus.WAITING:
+        raw = (await load_prediction(session, queue.id, clock)).get(ticket.id)
+        eta = eta_out(raw)
+        if raw is not None and ticket.travel_time_min is not None:
+            leave = leave_at(raw, ticket.travel_time_min, setting(biz, "leave_buffer_min"))
+    counter_name: str | None = None
+    if ticket.status in (TicketStatus.CALLED, TicketStatus.SERVING) and ticket.counter_id:
+        counter = await session.get(Counter, ticket.counter_id)
+        counter_name = counter.name if counter else None
+    feed = await session.scalars(
+        select(Notification)
+        .where(
+            Notification.ticket_id == ticket.id, Notification.channel == NotificationChannel.IN_APP
+        )
+        .order_by(Notification.created_at.desc(), Notification.id)
+        .limit(20)
+    )
+    return TicketView(
+        display_code=ticket.display_code,
+        service_name=svc.name,
+        status=ticket.status,
+        position=eta.position if eta else None,
+        eta=eta,
+        counter_name=counter_name,
+        queue_open=queue.is_open and is_within_hours(biz.opening_hours, biz.timezone, clock.now()),
+        notifications=[
+            NotificationOut(kind=n.kind.value, text=n.text, at=n.created_at) for n in feed
+        ],
+        travel_time_min=ticket.travel_time_min,
+        leave_at=leave,
+        still_coming_pending=ticket.status == TicketStatus.WAITING
+        and ticket.still_coming_requested_at is not None,
+        demo=demo_clock(biz, clock),
+    )
