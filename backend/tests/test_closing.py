@@ -130,3 +130,20 @@ async def _kyiv(session: AsyncSession, clock: FixedClock):
     counter.current_ticket_id = called.id
     await session.commit()
     return q23, counter, waiting, called, other, done
+
+
+async def test_expire_in_business_timezone(session: AsyncSession, clock: FixedClock) -> None:
+    clock.advance(0)
+    clock._now = datetime(2026, 11, 23, 22, 5, tzinfo=UTC)
+    q23, counter, waiting, called, other, done = await _kyiv(session, clock)
+    assert await expire_stale(session, clock) == [q23.id]
+    await session.commit()
+    w = await _fresh(session, Ticket, waiting.id)
+    c = await _fresh(session, Ticket, called.id)
+    assert w.status == c.status == TicketStatus.EXPIRED
+    assert w.finished_at == clock.now()
+    assert (await _fresh(session, Counter, counter.id)).current_ticket_id is None
+    assert (await _fresh(session, Ticket, other.id)).status == TicketStatus.WAITING
+    assert (await _fresh(session, Ticket, done.id)).status == TicketStatus.DONE
+    ev = (await session.scalars(select(QueueEvent).where(QueueEvent.type == "expired"))).all()
+    assert len(ev) == 2 and all(e.actor == "system" for e in ev)
