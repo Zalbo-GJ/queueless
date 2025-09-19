@@ -94,3 +94,70 @@ async def join(
     await session.commit()
     await publisher.queue_changed(queue_id, "joined")
     return out
+
+
+@router.get("/tickets/{token}")
+async def get_ticket(
+    token: str,
+    session: AsyncSession = Depends(get_session),
+    clock: Clock = Depends(get_clock),
+) -> TicketView:
+    clock = await clock_for_ticket_token(session, clock, token)
+    view = await ticket_view(session, token, clock)
+    ticket = (await session.scalars(select(Ticket).where(Ticket.token == token))).one()
+    ticket.last_seen_at = clock.now()
+    await session.commit()
+    return view
+
+
+@router.post("/tickets/{token}/cancel")
+async def cancel(
+    token: str,
+    session: AsyncSession = Depends(get_session),
+    clock: Clock = Depends(get_clock),
+    publisher: Publisher = Depends(get_publisher),
+) -> TicketView:
+    clock = await clock_for_ticket_token(session, clock, token)
+    ticket = await cancel_by_token(session, token, clock)
+    queue_id = ticket.queue_id
+    await session.commit()
+    await publisher.queue_changed(queue_id, "cancelled")
+    return await ticket_view(session, token, clock)
+
+
+@router.post("/tickets/{token}/still-coming")
+async def still_coming(
+    token: str,
+    session: AsyncSession = Depends(get_session),
+    clock: Clock = Depends(get_clock),
+    publisher: Publisher = Depends(get_publisher),
+) -> TicketView:
+    clock = await clock_for_ticket_token(session, clock, token)
+    ticket = await confirm_still_coming(session, token, clock)
+    queue_id = ticket.queue_id
+    await session.commit()
+    await publisher.queue_changed(queue_id, "still_coming_confirmed")
+    return await ticket_view(session, token, clock)
+
+
+@router.post("/tickets/{token}/travel")
+async def set_travel(
+    token: str,
+    body: TravelIn,
+    session: AsyncSession = Depends(get_session),
+    clock: Clock = Depends(get_clock),
+    publisher: Publisher = Depends(get_publisher),
+) -> TicketView:
+    ticket = (
+        await session.scalars(select(Ticket).where(Ticket.token == token).with_for_update())
+    ).first()
+    if ticket is None:
+        raise NotFound()
+    if ticket.status != TicketStatus.WAITING:
+        raise InvalidTransition()
+    ticket.travel_time_min = body.travel_time_min
+    queue_id = ticket.queue_id
+    clock = await clock_for_ticket_token(session, clock, token)
+    await session.commit()
+    await publisher.queue_changed(queue_id, "travel_set")
+    return await ticket_view(session, token, clock)
