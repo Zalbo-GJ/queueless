@@ -147,3 +147,13 @@ async def test_expire_in_business_timezone(session: AsyncSession, clock: FixedCl
     assert (await _fresh(session, Ticket, done.id)).status == TicketStatus.DONE
     ev = (await session.scalars(select(QueueEvent).where(QueueEvent.type == "expired"))).all()
     assert len(ev) == 2 and all(e.actor == "system" for e in ev)
+
+
+async def test_expire_not_yet_in_business_day(session: AsyncSession, clock: FixedClock) -> None:
+    clock._now = datetime(2026, 11, 23, 21, 55, tzinfo=UTC)
+    q23, counter, waiting, called, other, _ = await _kyiv(session, clock)
+    assert await expire_stale(session, clock) == []
+    await session.commit()
+    assert (await _fresh(session, Ticket, waiting.id)).status == TicketStatus.WAITING
+    assert (await _fresh(session, Ticket, called.id)).status == TicketStatus.CALLED
+    assert (await _fresh(session, Counter, counter.id)).current_ticket_id == called.id
