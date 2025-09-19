@@ -69,3 +69,9 @@ async def test_join_assigns_code_and_waiting(session, biz, svc_a, clock):
     assert t.position_key == clock.now().timestamp()
     t2 = await join_queue(session, biz, svc_a.id, "Bo", "555", clock)
     assert t2.display_code == "A-002"
+
+
+async def test_join_stores_prediction_when_counter_eligible(session, biz, svc_a, counter1, clock):
+    t = await join_queue(session, biz, svc_a.id, "Ira", None, clock)
+    assert t.predicted_wait_s == 0.0
+    assert t.predicted_p10_s == 0.0 and t.predicted_p90_s == 0.0
