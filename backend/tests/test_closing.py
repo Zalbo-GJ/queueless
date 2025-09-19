@@ -157,3 +157,14 @@ async def test_expire_not_yet_in_business_day(session: AsyncSession, clock: Fixe
     assert (await _fresh(session, Ticket, waiting.id)).status == TicketStatus.WAITING
     assert (await _fresh(session, Ticket, called.id)).status == TicketStatus.CALLED
     assert (await _fresh(session, Counter, counter.id)).current_ticket_id == called.id
+
+
+async def test_expire_is_idempotent(session: AsyncSession, clock: FixedClock) -> None:
+    clock._now = datetime(2026, 11, 23, 22, 5, tzinfo=UTC)
+    await _kyiv(session, clock)
+    assert len(await expire_stale(session, clock)) == 1
+    await session.commit()
+    assert await expire_stale(session, clock) == []
+    await session.commit()
+    n = len((await session.scalars(select(QueueEvent).where(QueueEvent.type == "expired"))).all())
+    assert n == 2
