@@ -181,3 +181,35 @@ async def ticket_view(session: AsyncSession, token: str, clock: Clock) -> Ticket
         and ticket.still_coming_requested_at is not None,
         demo=demo_clock(biz, clock),
     )
+
+
+async def build_public_snapshot(
+    session: AsyncSession, queue_id: uuid.UUID, clock: Clock
+) -> PublicSnapshot:
+    queue = await session.get(Queue, queue_id)
+    assert queue is not None
+    biz = await session.get(Business, queue.business_id)
+    assert biz is not None
+    rows = await session.execute(
+        select(Counter.name, Ticket.display_code)
+        .join(Ticket, Ticket.id == Counter.current_ticket_id)
+        .where(
+            Counter.business_id == queue.business_id,
+            Ticket.status.in_([TicketStatus.CALLED, TicketStatus.SERVING]),
+        )
+        .order_by(Counter.name)
+    )
+    counts = await session.execute(
+        select(Service.name, func.count(Ticket.id))
+        .join(Ticket, Ticket.service_id == Service.id)
+        .where(Ticket.queue_id == queue_id, Ticket.status == TicketStatus.WAITING)
+        .group_by(Service.name)
+    )
+    return PublicSnapshot(
+        queue_id=queue_id,
+        is_open=queue.is_open,
+        now_serving=[NowServing(counter_name=n, display_code=c) for n, c in rows],
+        waiting_count_by_service={name: n for name, n in counts},
+        generated_at=clock.now(),
+        demo=demo_clock(biz, clock),
+    )
