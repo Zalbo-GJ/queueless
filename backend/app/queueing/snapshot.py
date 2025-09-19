@@ -213,3 +213,72 @@ async def build_public_snapshot(
         generated_at=clock.now(),
         demo=demo_clock(biz, clock),
     )
+
+
+def _row(t: Ticket, eta: TicketEta | None) -> TicketRow:
+    e = eta_out(eta)
+    return TicketRow(
+        id=t.id,
+        display_code=t.display_code,
+        service_id=t.service_id,
+        customer_name=t.customer_name,
+        status=t.status,
+        position=e.position if e else None,
+        eta=e,
+        joined_at=t.joined_at,
+        called_at=t.called_at,
+        skip_count=t.skip_count,
+    )
+
+
+async def build_staff_snapshot(
+    session: AsyncSession, business_id: uuid.UUID, clock: Clock
+) -> StaffSnapshot:
+    from app.queueing.operations import get_or_create_today_queue
+
+    biz = await session.get(Business, business_id)
+    assert biz is not None
+    queue = await get_or_create_today_queue(session, biz, clock)
+    prediction = await load_prediction(session, queue.id, clock)
+    counters = list(
+        await session.scalars(
+            select(Counter).where(Counter.business_id == business_id).order_by(Counter.name)
+        )
+    )
+    svc_ids: dict[uuid.UUID, list[uuid.UUID]] = {c.id: [] for c in counters}
+    for cid, sid in await session.execute(
+        select(CounterService.counter_id, CounterService.service_id).where(
+            CounterService.counter_id.in_(list(svc_ids))
+        )
+    ):
+        svc_ids[cid].append(sid)
+    current_ids = [c.current_ticket_id for c in counters if c.current_ticket_id]
+    current: dict[uuid.UUID, Ticket] = {}
+    if current_ids:
+        current = {
+            t.id: t for t in await session.scalars(select(Ticket).where(Ticket.id.in_(current_ids)))
+        }
+    waiting = await session.scalars(
+        select(Ticket)
+        .where(Ticket.queue_id == queue.id, Ticket.status == TicketStatus.WAITING)
+        .order_by(Ticket.position_key)
+    )
+    return StaffSnapshot(
+        queue_id=queue.id,
+        is_open=queue.is_open,
+        counters=[
+            CounterRow(
+                id=c.id,
+                name=c.name,
+                status=c.status,
+                service_ids=sorted(svc_ids[c.id], key=str),
+                current=_row(current[c.current_ticket_id], None)
+                if c.current_ticket_id in current
+                else None,
+            )
+            for c in counters
+        ],
+        waiting=[_row(t, prediction.get(t.id)) for t in waiting],
+        grace_period_s=setting(biz, "grace_period_s"),
+        generated_at=clock.now(),
+    )
