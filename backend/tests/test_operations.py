@@ -1,0 +1,71 @@
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.clock import FixedClock
+from app.models import (
+    Business,
+    Counter,
+    CounterStatus,
+    QueueEvent,
+    Service,
+    Ticket,
+    TicketStatus,
+)
+from app.queueing.errors import (
+    CounterBusy,
+    CounterNotOpen,
+    InvalidTransition,
+    NoActiveTicket,
+    NotFound,
+    QueueClosed,
+)
+from app.queueing.operations import (
+    call_next,
+    cancel_by_token,
+    finish_service,
+    get_or_create_today_queue,
+    join_queue,
+    mark_no_show,
+    recall,
+    set_counter_status,
+    skip,
+    start_service,
+)
+
+ACTOR = "user:x"
+
+
+async def _join_n(session: AsyncSession, biz: Business, svc: Service, clock: FixedClock, n: int):
+    out = []
+    for i in range(n):
+        out.append(await join_queue(session, biz, svc.id, f"C{i}", None, clock))
+        clock.advance(1)
+    return out
+
+
+async def _waiting_codes(session: AsyncSession, queue_id) -> list[str]:
+    rows = await session.scalars(
+        select(Ticket)
+        .where(Ticket.queue_id == queue_id, Ticket.status == TicketStatus.WAITING)
+        .order_by(Ticket.position_key)
+    )
+    return [t.display_code for t in rows]
+
+
+async def _event_types(session: AsyncSession, queue_id) -> list[str]:
+    rows = await session.scalars(
+        select(QueueEvent).where(QueueEvent.queue_id == queue_id).order_by(QueueEvent.created_at)
+    )
+    return [e.type for e in rows]
+
+
+async def test_join_assigns_code_and_waiting(session, biz, svc_a, clock):
+    t = await join_queue(session, biz, svc_a.id, "Ira", None, clock)
+    assert t.display_code == "A-001" and t.status == "waiting" and len(t.token) >= 22
+    assert t.position_key == clock.now().timestamp()
+    t2 = await join_queue(session, biz, svc_a.id, "Bo", "555", clock)
+    assert t2.display_code == "A-002"
