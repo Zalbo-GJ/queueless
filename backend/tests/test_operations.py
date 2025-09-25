@@ -160,3 +160,15 @@ async def test_full_lifecycle_records_events(session, biz, svc_a, counter1, cloc
     ]
     await session.refresh(svc_a)
     assert svc_a.ewma_mean_s == 120.0 and svc_a.completions_count == 1
+
+
+async def test_finish_updates_ewma_second_sample(session, biz, svc_a, counter1, clock):
+    for dur in (100, 200):
+        await join_queue(session, biz, svc_a.id, "X", None, clock)
+        await call_next(session, counter1, ACTOR, clock)
+        await start_service(session, counter1, ACTOR, clock)
+        clock.advance(dur)
+        await finish_service(session, counter1, ACTOR, clock)
+    await session.refresh(svc_a)
+    assert svc_a.completions_count == 2
+    assert svc_a.ewma_mean_s == pytest.approx(120.0)
