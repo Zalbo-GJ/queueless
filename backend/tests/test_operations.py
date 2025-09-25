@@ -202,3 +202,18 @@ async def test_no_show_frees_counter(session, biz, svc_a, counter1, clock):
     ns = await mark_no_show(session, counter1, ACTOR, clock)
     assert ns.status == "no_show" and counter1.current_ticket_id is None
     assert (await _event_types(session, t.queue_id))[-1] == "no_show"
+
+
+async def test_skip_moves_back_three_same_service(session, biz, svc_a, counter1, clock):
+    ts = await _join_n(session, biz, svc_a, clock, 5)
+    await call_next(session, counter1, ACTOR, clock)
+    skipped = await skip(session, counter1, ACTOR, clock)
+    assert skipped.status == "waiting" and skipped.skip_count == 1
+    assert skipped.counter_id is None and counter1.current_ticket_id is None
+    assert await _waiting_codes(session, ts[0].queue_id) == [
+        "A-002",
+        "A-003",
+        "A-004",
+        "A-001",
+        "A-005",
+    ]
