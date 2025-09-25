@@ -254,3 +254,10 @@ async def test_skip_alone_stays_waiting(session, biz, svc_a, counter1, clock):
     await call_next(session, counter1, ACTOR, clock)
     await skip(session, counter1, ACTOR, clock)
     assert await _waiting_codes(session, t.queue_id) == ["A-001"]
+
+
+async def test_skip_explicit_places(session, biz, svc_a, counter1, clock):
+    ts = await _join_n(session, biz, svc_a, clock, 4)
+    await call_next(session, counter1, ACTOR, clock)
+    await skip(session, counter1, ACTOR, clock, places=1)
+    assert await _waiting_codes(session, ts[0].queue_id) == ["A-002", "A-001", "A-003", "A-004"]
