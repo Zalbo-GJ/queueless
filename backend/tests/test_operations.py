@@ -399,3 +399,17 @@ async def test_wedged_counter_self_heals_on_call_next(session, biz, svc_a, count
     assert called is not None and called.id == t2.id
     assert counter1.current_ticket_id == t2.id
     assert any("stale current_ticket_id" in r.message for r in caplog.records)
+
+
+async def test_counter_pointing_at_other_counters_ticket_self_heals(
+    session, biz, svc_a, counter1, counter2, clock
+):
+    t = await join_queue(session, biz, svc_a.id, "Ira", None, clock)
+    await call_next(session, counter2, ACTOR, clock)
+    counter1.current_ticket_id = t.id  # points at a ticket called by C2
+    await session.commit()
+    with pytest.raises(NoActiveTicket):
+        await start_service(session, counter1, ACTOR, clock)
+    assert counter1.current_ticket_id is None
+    await session.refresh(counter2)
+    assert counter2.current_ticket_id == t.id
