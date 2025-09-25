@@ -172,3 +172,23 @@ async def test_finish_updates_ewma_second_sample(session, biz, svc_a, counter1, 
     await session.refresh(svc_a)
     assert svc_a.completions_count == 2
     assert svc_a.ewma_mean_s == pytest.approx(120.0)
+
+
+async def test_invalid_transitions(session, biz, svc_a, counter1, clock):
+    with pytest.raises(NoActiveTicket):
+        await start_service(session, counter1, ACTOR, clock)
+    with pytest.raises(NoActiveTicket):
+        await finish_service(session, counter1, ACTOR, clock)
+    await join_queue(session, biz, svc_a.id, "Ira", None, clock)
+    await call_next(session, counter1, ACTOR, clock)
+    with pytest.raises(InvalidTransition):
+        await finish_service(session, counter1, ACTOR, clock)
+    await start_service(session, counter1, ACTOR, clock)
+    with pytest.raises(InvalidTransition):
+        await start_service(session, counter1, ACTOR, clock)
+    with pytest.raises(InvalidTransition):
+        await recall(session, counter1, ACTOR, clock)
+    with pytest.raises(InvalidTransition):
+        await mark_no_show(session, counter1, ACTOR, clock)
+    with pytest.raises(InvalidTransition):
+        await skip(session, counter1, ACTOR, clock)
