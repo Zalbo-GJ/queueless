@@ -281,3 +281,11 @@ async def test_cancel_waiting_and_invalid(session, biz, svc_a, counter1, clock):
         await cancel_by_token(session, t.token, clock)
     with pytest.raises(NotFound):
         await cancel_by_token(session, "nope", clock)
+
+
+async def test_cancel_serving_invalid(session, biz, svc_a, counter1, clock):
+    t = await join_queue(session, biz, svc_a.id, "Ira", None, clock)
+    await call_next(session, counter1, ACTOR, clock)
+    await start_service(session, counter1, ACTOR, clock)
+    with pytest.raises(InvalidTransition):
+        await cancel_by_token(session, t.token, clock)
