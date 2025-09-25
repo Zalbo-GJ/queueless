@@ -105,3 +105,9 @@ async def test_join_unknown_or_inactive_service_not_found(session, biz, svc_a, c
     await session.flush()
     with pytest.raises(NotFound):
         await join_queue(session, biz, svc_a.id, "Ira", None, clock)
+
+
+async def test_get_or_create_today_queue_idempotent(session, biz, clock):
+    q1 = await get_or_create_today_queue(session, biz, clock)
+    q2 = await get_or_create_today_queue(session, biz, clock)
+    assert q1.id == q2.id and q1.date.isoformat() == "2026-11-23"
