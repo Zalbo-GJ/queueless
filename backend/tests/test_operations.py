@@ -325,3 +325,41 @@ async def test_paused_counter_cannot_call(session, biz, svc_a, counter1, clock):
 
 async def test_counter_model_import_used(counter1: Counter):
     assert counter1.status == CounterStatus.OPEN
+
+
+# ---- cancel races / wedged counters ----
+
+
+async def test_cancel_with_stale_peek_frees_the_real_counter(
+    session, biz, svc_a, counter1, counter2, clock, monkeypatch
+):
+    """Peek sees CALLED@C1, but by the time we lock, C1 skipped it and C2 called it."""
+    from app.queueing import operations
+
+    t = await join_queue(session, biz, svc_a.id, "Ira", None, clock)
+    await call_next(session, counter1, ACTOR, clock)
+    await skip(session, counter1, ACTOR, clock)
+    await call_next(session, counter2, ACTOR, clock)
+    await session.commit()
+    assert t.status == TicketStatus.CALLED and t.counter_id == counter2.id
+
+    real_peek = operations._peek_ticket
+    calls = 0
+
+    async def stale_once(s, token):
+        nonlocal calls
+        calls += 1
+        row = await real_peek(s, token)
+        if calls == 1:
+            return SimpleNamespace(id=row.id, counter_id=counter1.id, status=TicketStatus.CALLED)
+        return row
+
+    monkeypatch.setattr(operations, "_peek_ticket", stale_once)
+    c = await cancel_by_token(session, t.token, clock)
+    await session.commit()
+    assert c.status == TicketStatus.CANCELLED
+    await session.refresh(counter2)
+    assert counter2.current_ticket_id is None
+    # C2 is usable again: it can call the next ticket.
+    await join_queue(session, biz, svc_a.id, "Next", None, clock)
+    assert (await call_next(session, counter2, ACTOR, clock)) is not None
