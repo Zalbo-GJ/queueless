@@ -94,3 +94,14 @@ async def test_join_manually_closed_queue_raises(session, biz, svc_a, clock):
     await session.flush()
     with pytest.raises(QueueClosed):
         await join_queue(session, biz, svc_a.id, "Ira", None, clock)
+
+
+async def test_join_unknown_or_inactive_service_not_found(session, biz, svc_a, clock):
+    import uuid
+
+    with pytest.raises(NotFound):
+        await join_queue(session, biz, uuid.uuid4(), "Ira", None, clock)
+    svc_a.is_active = False
+    await session.flush()
+    with pytest.raises(NotFound):
+        await join_queue(session, biz, svc_a.id, "Ira", None, clock)
