@@ -80,3 +80,9 @@ async def test_join_stores_prediction_when_counter_eligible(session, biz, svc_a,
 async def test_join_without_counters_has_no_prediction(session, biz, svc_a, clock):
     t = await join_queue(session, biz, svc_a.id, "Ira", None, clock)
     assert t.predicted_wait_s is None and t.predicted_p10_s is None
+
+
+async def test_join_closed_queue_raises(session, biz, svc_a, clock):
+    clock_early = FixedClock(datetime(2026, 11, 23, 8, 30, tzinfo=UTC))
+    with pytest.raises(QueueClosed):
+        await join_queue(session, biz, svc_a.id, "Ira", None, clock_early)
