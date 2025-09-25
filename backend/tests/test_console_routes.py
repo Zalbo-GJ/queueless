@@ -63,3 +63,8 @@ async def test_full_flow_and_counter_actions(staff_client, client, seeded_biz, c
         "Wes",
         "Yan",
     ]
+
+
+async def test_unknown_action_404(staff_client, seeded_biz):
+    r = await staff_client.post(f"/api/console/counters/{seeded_biz.counter_id}/explode")
+    assert r.status_code == 404
