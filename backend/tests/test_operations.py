@@ -192,3 +192,13 @@ async def test_invalid_transitions(session, biz, svc_a, counter1, clock):
         await mark_no_show(session, counter1, ACTOR, clock)
     with pytest.raises(InvalidTransition):
         await skip(session, counter1, ACTOR, clock)
+
+
+async def test_no_show_frees_counter(session, biz, svc_a, counter1, clock):
+    t = await join_queue(session, biz, svc_a.id, "Ira", None, clock)
+    clock.advance(1)
+    await call_next(session, counter1, ACTOR, clock)
+    clock.advance(1)
+    ns = await mark_no_show(session, counter1, ACTOR, clock)
+    assert ns.status == "no_show" and counter1.current_ticket_id is None
+    assert (await _event_types(session, t.queue_id))[-1] == "no_show"
