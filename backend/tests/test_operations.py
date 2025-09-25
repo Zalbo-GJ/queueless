@@ -314,3 +314,10 @@ async def test_pause_and_reopen_records_events(session, biz, svc_a, counter1, cl
         "counter_open",
         "counter_closed",
     ]
+
+
+async def test_paused_counter_cannot_call(session, biz, svc_a, counter1, clock):
+    await join_queue(session, biz, svc_a.id, "Ira", None, clock)
+    await set_counter_status(session, counter1, CounterStatus.PAUSED, ACTOR, clock)
+    with pytest.raises(CounterNotOpen):
+        await call_next(session, counter1, ACTOR, clock)
