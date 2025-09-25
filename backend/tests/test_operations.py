@@ -272,3 +272,12 @@ async def test_cancel_called_ticket_frees_counter(session, biz, svc_a, counter1,
     assert c.status == "cancelled" and c.cancelled_at == clock.now()
     assert counter1.current_ticket_id is None
     assert (await _event_types(session, t.queue_id))[-1] == "cancelled"
+
+
+async def test_cancel_waiting_and_invalid(session, biz, svc_a, counter1, clock):
+    t = await join_queue(session, biz, svc_a.id, "Ira", None, clock)
+    assert (await cancel_by_token(session, t.token, clock)).status == "cancelled"
+    with pytest.raises(InvalidTransition):
+        await cancel_by_token(session, t.token, clock)
+    with pytest.raises(NotFound):
+        await cancel_by_token(session, "nope", clock)
