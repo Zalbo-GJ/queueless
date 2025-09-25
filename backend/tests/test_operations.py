@@ -86,3 +86,11 @@ async def test_join_closed_queue_raises(session, biz, svc_a, clock):
     clock_early = FixedClock(datetime(2026, 11, 23, 8, 30, tzinfo=UTC))
     with pytest.raises(QueueClosed):
         await join_queue(session, biz, svc_a.id, "Ira", None, clock_early)
+
+
+async def test_join_manually_closed_queue_raises(session, biz, svc_a, clock):
+    q = await get_or_create_today_queue(session, biz, clock)
+    q.is_open = False
+    await session.flush()
+    with pytest.raises(QueueClosed):
+        await join_queue(session, biz, svc_a.id, "Ira", None, clock)
