@@ -14,3 +14,15 @@ async def _join(client: httpx.AsyncClient, seeded: Seeded, name: str) -> str:
 
 async def test_snapshot_requires_auth(client):
     assert (await client.get("/api/console/snapshot")).status_code == 401
+
+
+async def test_snapshot_lists_waiting_and_counters(staff_client, client, seeded_biz, clock):
+    await _join(client, seeded_biz, "Ira")
+    await _join(client, seeded_biz, "Zed")
+    snap = (await staff_client.get("/api/console/snapshot")).json()
+    assert [w["customer_name"] for w in snap["waiting"]] == ["Ira", "Zed"]
+    assert [w["position"] for w in snap["waiting"]] == [1, 2]
+    assert "token" not in snap["waiting"][0]
+    (c,) = snap["counters"]
+    assert c["name"] == "Counter 1" and c["status"] == "open" and c["current"] is None
+    assert c["service_ids"] == [str(seeded_biz.svc_a)]
