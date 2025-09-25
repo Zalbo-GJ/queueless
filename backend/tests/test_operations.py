@@ -75,3 +75,8 @@ async def test_join_stores_prediction_when_counter_eligible(session, biz, svc_a,
     t = await join_queue(session, biz, svc_a.id, "Ira", None, clock)
     assert t.predicted_wait_s == 0.0
     assert t.predicted_p10_s == 0.0 and t.predicted_p90_s == 0.0
+
+
+async def test_join_without_counters_has_no_prediction(session, biz, svc_a, clock):
+    t = await join_queue(session, biz, svc_a.id, "Ira", None, clock)
+    assert t.predicted_wait_s is None and t.predicted_p10_s is None
