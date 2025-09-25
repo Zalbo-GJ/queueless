@@ -321,3 +321,7 @@ async def test_paused_counter_cannot_call(session, biz, svc_a, counter1, clock):
     await set_counter_status(session, counter1, CounterStatus.PAUSED, ACTOR, clock)
     with pytest.raises(CounterNotOpen):
         await call_next(session, counter1, ACTOR, clock)
+
+
+async def test_counter_model_import_used(counter1: Counter):
+    assert counter1.status == CounterStatus.OPEN
