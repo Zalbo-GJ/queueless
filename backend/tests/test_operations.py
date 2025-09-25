@@ -122,3 +122,7 @@ async def test_call_next_fifo_and_busy(session, biz, svc_a, counter1, clock):
     assert counter1.current_ticket_id == a1.id
     with pytest.raises(CounterBusy):
         await call_next(session, counter1, ACTOR, clock)
+
+
+async def test_call_next_empty_returns_none(session, biz, svc_a, counter1, clock):
+    assert await call_next(session, counter1, ACTOR, clock) is None
