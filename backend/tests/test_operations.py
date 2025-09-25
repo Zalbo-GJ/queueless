@@ -247,3 +247,10 @@ async def test_skip_with_fewer_than_three_behind_goes_last(session, biz, svc_a, 
     await call_next(session, counter1, ACTOR, clock)
     await skip(session, counter1, ACTOR, clock)
     assert await _waiting_codes(session, ts[0].queue_id) == ["A-002", "A-003", "A-001"]
+
+
+async def test_skip_alone_stays_waiting(session, biz, svc_a, counter1, clock):
+    (t,) = await _join_n(session, biz, svc_a, clock, 1)
+    await call_next(session, counter1, ACTOR, clock)
+    await skip(session, counter1, ACTOR, clock)
+    assert await _waiting_codes(session, t.queue_id) == ["A-001"]
