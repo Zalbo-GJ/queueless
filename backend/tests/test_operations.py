@@ -299,3 +299,18 @@ async def test_pause_with_serving_ticket_raises_counter_busy(session, biz, svc_a
         await set_counter_status(session, counter1, CounterStatus.PAUSED, ACTOR, clock)
     with pytest.raises(CounterBusy):
         await set_counter_status(session, counter1, CounterStatus.CLOSED, ACTOR, clock)
+
+
+async def test_pause_and_reopen_records_events(session, biz, svc_a, counter1, clock):
+    q = await get_or_create_today_queue(session, biz, clock)
+    c = await set_counter_status(session, counter1, CounterStatus.PAUSED, ACTOR, clock)
+    assert c.status == CounterStatus.PAUSED
+    clock.advance(1)
+    await set_counter_status(session, counter1, CounterStatus.OPEN, ACTOR, clock)
+    clock.advance(1)
+    await set_counter_status(session, counter1, CounterStatus.CLOSED, ACTOR, clock)
+    assert await _event_types(session, q.id) == [
+        "counter_paused",
+        "counter_open",
+        "counter_closed",
+    ]
