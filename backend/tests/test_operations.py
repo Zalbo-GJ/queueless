@@ -134,3 +134,29 @@ async def test_call_next_only_counter_services(session, biz, svc_a, counter1, cl
     await session.flush()
     await join_queue(session, biz, other.id, "X", None, clock)
     assert await call_next(session, counter1, ACTOR, clock) is None
+
+
+async def test_full_lifecycle_records_events(session, biz, svc_a, counter1, clock, make_owner):
+    owner = await make_owner(slug="lifecycle-biz")
+    t = await join_queue(session, biz, svc_a.id, "Ira", None, clock)
+    clock.advance(1)
+    await call_next(session, counter1, f"user:{owner.user_id}", clock)
+    clock.advance(30)
+    await recall(session, counter1, ACTOR, clock)
+    clock.advance(30)
+    started = await start_service(session, counter1, f"user:{owner.user_id}", clock)
+    assert started.status == "serving" and started.started_at == clock.now()
+    assert started.served_by_user_id == owner.user_id
+    clock.advance(120)
+    done = await finish_service(session, counter1, ACTOR, clock)
+    assert done.status == "done" and done.finished_at == clock.now()
+    assert counter1.current_ticket_id is None
+    assert await _event_types(session, t.queue_id) == [
+        "joined",
+        "called",
+        "recalled",
+        "started",
+        "finished",
+    ]
+    await session.refresh(svc_a)
+    assert svc_a.ewma_mean_s == 120.0 and svc_a.completions_count == 1
