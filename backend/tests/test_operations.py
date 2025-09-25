@@ -126,3 +126,11 @@ async def test_call_next_fifo_and_busy(session, biz, svc_a, counter1, clock):
 
 async def test_call_next_empty_returns_none(session, biz, svc_a, counter1, clock):
     assert await call_next(session, counter1, ACTOR, clock) is None
+
+
+async def test_call_next_only_counter_services(session, biz, svc_a, counter1, clock):
+    other = Service(business_id=biz.id, name="Other", prefix="B", default_duration_s=60)
+    session.add(other)
+    await session.flush()
+    await join_queue(session, biz, other.id, "X", None, clock)
+    assert await call_next(session, counter1, ACTOR, clock) is None
