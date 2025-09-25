@@ -111,3 +111,14 @@ async def test_get_or_create_today_queue_idempotent(session, biz, clock):
     q1 = await get_or_create_today_queue(session, biz, clock)
     q2 = await get_or_create_today_queue(session, biz, clock)
     assert q1.id == q2.id and q1.date.isoformat() == "2026-11-23"
+
+
+async def test_call_next_fifo_and_busy(session, biz, svc_a, counter1, clock):
+    a1, a2 = await _join_n(session, biz, svc_a, clock, 2)
+    called = await call_next(session, counter1, ACTOR, clock)
+    assert called is not None and called.id == a1.id
+    assert called.status == "called" and called.counter_id == counter1.id
+    assert called.called_at == clock.now()
+    assert counter1.current_ticket_id == a1.id
+    with pytest.raises(CounterBusy):
+        await call_next(session, counter1, ACTOR, clock)
