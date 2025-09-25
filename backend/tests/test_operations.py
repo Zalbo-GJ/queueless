@@ -217,3 +217,26 @@ async def test_skip_moves_back_three_same_service(session, biz, svc_a, counter1,
         "A-001",
         "A-005",
     ]
+
+
+async def test_skip_ignores_other_service_tickets(session, biz, svc_a, counter1, clock):
+    other = Service(business_id=biz.id, name="Other", prefix="B", default_duration_s=60)
+    session.add(other)
+    await session.flush()
+    a1 = await join_queue(session, biz, svc_a.id, "a1", None, clock)
+    clock.advance(1)
+    await join_queue(session, biz, other.id, "b1", None, clock)
+    clock.advance(1)
+    for i in range(4):
+        await join_queue(session, biz, svc_a.id, f"a{i + 2}", None, clock)
+        clock.advance(1)
+    await call_next(session, counter1, ACTOR, clock)
+    await skip(session, counter1, ACTOR, clock)
+    assert await _waiting_codes(session, a1.queue_id) == [
+        "B-001",
+        "A-002",
+        "A-003",
+        "A-004",
+        "A-001",
+        "A-005",
+    ]
