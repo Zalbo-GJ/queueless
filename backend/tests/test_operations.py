@@ -261,3 +261,14 @@ async def test_skip_explicit_places(session, biz, svc_a, counter1, clock):
     await call_next(session, counter1, ACTOR, clock)
     await skip(session, counter1, ACTOR, clock, places=1)
     assert await _waiting_codes(session, ts[0].queue_id) == ["A-002", "A-001", "A-003", "A-004"]
+
+
+async def test_cancel_called_ticket_frees_counter(session, biz, svc_a, counter1, clock):
+    t = await join_queue(session, biz, svc_a.id, "Ira", None, clock)
+    clock.advance(1)
+    await call_next(session, counter1, ACTOR, clock)
+    clock.advance(1)
+    c = await cancel_by_token(session, t.token, clock)
+    assert c.status == "cancelled" and c.cancelled_at == clock.now()
+    assert counter1.current_ticket_id is None
+    assert (await _event_types(session, t.queue_id))[-1] == "cancelled"
