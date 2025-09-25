@@ -386,3 +386,16 @@ async def test_cancel_gives_up_with_conflict_when_peek_stays_stale(
     assert e.value.code == "try_again"
     await session.refresh(t)
     assert t.status == TicketStatus.CALLED
+
+
+async def test_wedged_counter_self_heals_on_call_next(session, biz, svc_a, counter1, clock, caplog):
+    t1 = await join_queue(session, biz, svc_a.id, "Ira", None, clock)
+    t1.status = TicketStatus.CANCELLED
+    counter1.current_ticket_id = t1.id  # wedged: points at a cancelled ticket
+    await session.commit()
+    t2 = await join_queue(session, biz, svc_a.id, "Bo", None, clock)
+    caplog.set_level("WARNING", logger="app.queueing.operations")
+    called = await call_next(session, counter1, ACTOR, clock)
+    assert called is not None and called.id == t2.id
+    assert counter1.current_ticket_id == t2.id
+    assert any("stale current_ticket_id" in r.message for r in caplog.records)
