@@ -26,3 +26,13 @@ async def test_snapshot_lists_waiting_and_counters(staff_client, client, seeded_
     (c,) = snap["counters"]
     assert c["name"] == "Counter 1" and c["status"] == "open" and c["current"] is None
     assert c["service_ids"] == [str(seeded_biz.svc_a)]
+
+
+async def test_console_call_next_returns_snapshot(staff_client, client, seeded_biz, clock):
+    await _join(client, seeded_biz, "Ira")
+    r = await staff_client.post(f"/api/console/counters/{seeded_biz.counter_id}/call-next")
+    assert r.status_code == 200
+    snap = r.json()
+    assert snap["waiting"] == []
+    assert snap["counters"][0]["current"]["display_code"] == "A-001"
+    assert snap["counters"][0]["current"]["status"] == "called"
