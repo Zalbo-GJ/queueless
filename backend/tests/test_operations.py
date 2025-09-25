@@ -363,3 +363,26 @@ async def test_cancel_with_stale_peek_frees_the_real_counter(
     # C2 is usable again: it can call the next ticket.
     await join_queue(session, biz, svc_a.id, "Next", None, clock)
     assert (await call_next(session, counter2, ACTOR, clock)) is not None
+
+
+async def test_cancel_gives_up_with_conflict_when_peek_stays_stale(
+    session, biz, svc_a, counter1, counter2, clock, monkeypatch
+):
+    from app.queueing import operations
+    from app.queueing.errors import Conflict
+
+    t = await join_queue(session, biz, svc_a.id, "Ira", None, clock)
+    await call_next(session, counter2, ACTOR, clock)
+    await session.commit()
+    real_peek = operations._peek_ticket
+
+    async def always_stale(s, token):
+        row = await real_peek(s, token)
+        return SimpleNamespace(id=row.id, counter_id=counter1.id, status=TicketStatus.CALLED)
+
+    monkeypatch.setattr(operations, "_peek_ticket", always_stale)
+    with pytest.raises(Conflict) as e:
+        await cancel_by_token(session, t.token, clock)
+    assert e.value.code == "try_again"
+    await session.refresh(t)
+    assert t.status == TicketStatus.CALLED
