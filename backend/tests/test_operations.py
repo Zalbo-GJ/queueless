@@ -289,3 +289,13 @@ async def test_cancel_serving_invalid(session, biz, svc_a, counter1, clock):
     await start_service(session, counter1, ACTOR, clock)
     with pytest.raises(InvalidTransition):
         await cancel_by_token(session, t.token, clock)
+
+
+async def test_pause_with_serving_ticket_raises_counter_busy(session, biz, svc_a, counter1, clock):
+    await join_queue(session, biz, svc_a.id, "Ira", None, clock)
+    await call_next(session, counter1, ACTOR, clock)
+    await start_service(session, counter1, ACTOR, clock)
+    with pytest.raises(CounterBusy):
+        await set_counter_status(session, counter1, CounterStatus.PAUSED, ACTOR, clock)
+    with pytest.raises(CounterBusy):
+        await set_counter_status(session, counter1, CounterStatus.CLOSED, ACTOR, clock)
