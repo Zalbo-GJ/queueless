@@ -36,3 +36,30 @@ async def test_console_call_next_returns_snapshot(staff_client, client, seeded_b
     assert snap["waiting"] == []
     assert snap["counters"][0]["current"]["display_code"] == "A-001"
     assert snap["counters"][0]["current"]["status"] == "called"
+
+
+async def test_full_flow_and_counter_actions(staff_client, client, seeded_biz, clock):
+    cid = seeded_biz.counter_id
+    await _join(client, seeded_biz, "Ira")
+    post = lambda a: staff_client.post(f"/api/console/counters/{cid}/{a}")  # noqa: E731
+    await post("call-next")
+    assert (await post("recall")).status_code == 200
+    s = (await post("start")).json()
+    assert s["counters"][0]["current"]["status"] == "serving"
+    clock.advance(120)
+    s = (await post("finish")).json()
+    assert s["counters"][0]["current"] is None
+    assert (await post("pause")).json()["counters"][0]["status"] == "paused"
+    assert (await post("close")).json()["counters"][0]["status"] == "closed"
+    assert (await post("open")).json()["counters"][0]["status"] == "open"
+    await _join(client, seeded_biz, "Zed")
+    await post("call-next")
+    assert (await post("no-show")).json()["counters"][0]["current"] is None
+    await _join(client, seeded_biz, "Yan")
+    await post("call-next")
+    await _join(client, seeded_biz, "Wes")
+    s = (await post("skip")).json()
+    assert s["counters"][0]["current"] is None and [w["customer_name"] for w in s["waiting"]] == [
+        "Wes",
+        "Yan",
+    ]
