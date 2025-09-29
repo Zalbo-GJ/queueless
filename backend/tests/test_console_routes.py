@@ -84,3 +84,17 @@ async def test_queue_error_maps_to_409(staff_client, client, seeded_biz, clock):
     assert (await staff_client.post(url)).status_code == 200
     r = await staff_client.post(url)
     assert r.status_code == 409 and r.json() == {"detail": "counter_busy"}
+
+
+async def test_mutation_publishes_after_commit(
+    staff_client, client, seeded_biz, clock, fake_publisher: FakePublisher
+):
+    await _join(client, seeded_biz, "Ira")
+    fake_publisher.calls.clear()
+    r = await staff_client.post(f"/api/console/counters/{seeded_biz.counter_id}/call-next")
+    queue_id = r.json()["queue_id"]
+    assert [(str(q), e) for q, e in fake_publisher.calls] == [(queue_id, "called")]
+    # a failed mutation must not publish
+    fake_publisher.calls.clear()
+    await staff_client.post(f"/api/console/counters/{seeded_biz.counter_id}/call-next")
+    assert fake_publisher.calls == []
