@@ -65,3 +65,17 @@ async def test_unknown_token_404(client):
 
 async def test_unknown_business_404(client):
     assert (await client.get("/api/public/businesses/zzz")).status_code == 404
+
+
+async def test_business_info_with_typical_wait(client, seeded_biz, clock):
+    await _join(client, seeded_biz)
+    r = await client.get(f"/api/public/businesses/{seeded_biz.slug}")
+    body = r.json()
+    assert body["name"] == "City Clinic" and body["is_open"] is True
+    (svc,) = body["services"]
+    assert svc["name"] == "General" and svc["waiting"] == 1
+    # one open counter, one ticket ahead (300s default) -> p50 5 min, shown as a range
+    tw = svc["typical_wait"]
+    assert "typical_wait_min" not in svc
+    assert tw["position"] == 2 and tw["p50_min"] == 5
+    assert tw["p10_min"] < tw["p50_min"] < tw["p90_min"]
