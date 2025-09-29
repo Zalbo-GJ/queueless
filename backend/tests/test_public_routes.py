@@ -55,3 +55,9 @@ async def test_public_views_never_contain_names_or_tokens(client, seeded_biz, se
         assert token not in blob
     assert view.json()["counter_name"] == "Counter 1"
     assert view.json()["position"] is None
+
+
+async def test_unknown_token_404(client):
+    r = await client.get("/api/public/tickets/nope")
+    assert r.status_code == 404 and r.json() == {"detail": "not_found"}
+    assert (await client.post("/api/public/tickets/nope/cancel")).status_code == 404
