@@ -61,3 +61,7 @@ async def test_unknown_token_404(client):
     r = await client.get("/api/public/tickets/nope")
     assert r.status_code == 404 and r.json() == {"detail": "not_found"}
     assert (await client.post("/api/public/tickets/nope/cancel")).status_code == 404
+
+
+async def test_unknown_business_404(client):
+    assert (await client.get("/api/public/businesses/zzz")).status_code == 404
