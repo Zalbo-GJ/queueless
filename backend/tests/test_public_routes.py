@@ -79,3 +79,21 @@ async def test_business_info_with_typical_wait(client, seeded_biz, clock):
     assert "typical_wait_min" not in svc
     assert tw["position"] == 2 and tw["p50_min"] == 5
     assert tw["p10_min"] < tw["p50_min"] < tw["p90_min"]
+
+
+async def test_typical_wait_null_without_open_counter(client, staff_client, session, clock):
+    from app.models import Service
+
+    svc = Service(
+        business_id=staff_client.account.business_id,
+        name="Solo",
+        prefix="S",
+        default_duration_s=300,
+    )
+    session.add(svc)
+    await session.commit()
+    from app.models import Business
+
+    biz = await session.get(Business, staff_client.account.business_id)
+    r = await client.get(f"/api/public/businesses/{biz.slug}")
+    assert r.json()["services"][0]["typical_wait"] is None
