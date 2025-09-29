@@ -97,3 +97,16 @@ async def test_typical_wait_null_without_open_counter(client, staff_client, sess
     biz = await session.get(Business, staff_client.account.business_id)
     r = await client.get(f"/api/public/businesses/{biz.slug}")
     assert r.json()["services"][0]["typical_wait"] is None
+
+
+async def test_join_validation_and_closed(client, seeded_biz, clock):
+    url = f"/api/public/businesses/{seeded_biz.slug}/tickets"
+    bad = await client.post(url, json={"service_id": str(seeded_biz.svc_a), "customer_name": ""})
+    assert bad.status_code == 422
+    long = await client.post(
+        url, json={"service_id": str(seeded_biz.svc_a), "customer_name": "x" * 61}
+    )
+    assert long.status_code == 422
+    clock.advance(10 * 3600)  # 20:00, outside hours
+    r = await client.post(url, json={"service_id": str(seeded_biz.svc_a), "customer_name": "Ira"})
+    assert r.status_code == 409 and r.json() == {"detail": "queue_closed"}
