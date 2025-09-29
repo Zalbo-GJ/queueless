@@ -68,3 +68,10 @@ async def test_full_flow_and_counter_actions(staff_client, client, seeded_biz, c
 async def test_unknown_action_404(staff_client, seeded_biz):
     r = await staff_client.post(f"/api/console/counters/{seeded_biz.counter_id}/explode")
     assert r.status_code == 404
+
+
+async def test_cross_tenant_counter_404(staff_client_biz_a, counter_of_biz_b):
+    r = await staff_client_biz_a.post(f"/api/console/counters/{counter_of_biz_b.id}/call-next")
+    assert r.status_code == 404
+    r = await staff_client_biz_a.post(f"/api/console/counters/{counter_of_biz_b.id}/close")
+    assert r.status_code == 404
