@@ -75,3 +75,12 @@ async def test_cross_tenant_counter_404(staff_client_biz_a, counter_of_biz_b):
     assert r.status_code == 404
     r = await staff_client_biz_a.post(f"/api/console/counters/{counter_of_biz_b.id}/close")
     assert r.status_code == 404
+
+
+async def test_queue_error_maps_to_409(staff_client, client, seeded_biz, clock):
+    await _join(client, seeded_biz, "Ira")
+    await _join(client, seeded_biz, "Zed")
+    url = f"/api/console/counters/{seeded_biz.counter_id}/call-next"
+    assert (await staff_client.post(url)).status_code == 200
+    r = await staff_client.post(url)
+    assert r.status_code == 409 and r.json() == {"detail": "counter_busy"}
