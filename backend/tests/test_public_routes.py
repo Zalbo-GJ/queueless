@@ -24,3 +24,34 @@ async def test_join_then_view_ticket(client, seeded_biz, clock):
     assert view["service_name"] == "General" and view["queue_open"] is True
     assert view["eta"]["position"] == 1 and view["eta"]["p50_min"] == 0
     assert view["counter_name"] is None
+
+
+async def test_public_views_never_contain_names_or_tokens(client, seeded_biz, session, clock):
+    from app.queueing.snapshot import build_public_snapshot
+
+    joined = await _join(client, seeded_biz, "Ira")
+    token = joined["token"]
+    # call the ticket so it shows in now_serving too
+    from app.models import Counter
+    from app.queueing import operations as ops
+
+    counter = await session.get(Counter, seeded_biz.counter_id)
+    await ops.call_next(session, counter, "system", clock)
+    await session.commit()
+    await _join(client, seeded_biz, "Zed")
+
+    view = await client.get(f"/api/public/tickets/{token}")
+    biz = await client.get(f"/api/public/businesses/{seeded_biz.slug}")
+    from sqlalchemy import select
+
+    from app.models import Queue
+
+    queue_id = (await session.scalars(select(Queue.id))).one()
+    snap = (await build_public_snapshot(session, queue_id, clock)).model_dump_json()
+    assert '"now_serving":[{"counter_name":"Counter 1","display_code":"A-001"}]' in snap
+    assert '"waiting_count_by_service":{"General":1}' in snap
+    for blob in (view.text, biz.text, snap):
+        assert "Ira" not in blob and "Zed" not in blob
+        assert token not in blob
+    assert view.json()["counter_name"] == "Counter 1"
+    assert view.json()["position"] is None
