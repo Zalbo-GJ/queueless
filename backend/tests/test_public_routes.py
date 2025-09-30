@@ -110,3 +110,15 @@ async def test_join_validation_and_closed(client, seeded_biz, clock):
     clock.advance(10 * 3600)  # 20:00, outside hours
     r = await client.post(url, json={"service_id": str(seeded_biz.svc_a), "customer_name": "Ira"})
     assert r.status_code == 409 and r.json() == {"detail": "queue_closed"}
+
+
+async def test_view_sets_last_seen(client, seeded_biz, session, clock):
+    from sqlalchemy import select
+
+    from app.models import Ticket
+
+    token = (await _join(client, seeded_biz))["token"]
+    await client.get(f"/api/public/tickets/{token}")
+    t = (await session.scalars(select(Ticket).where(Ticket.token == token))).one()
+    await session.refresh(t)
+    assert t.last_seen_at == clock.now()
