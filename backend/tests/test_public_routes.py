@@ -122,3 +122,13 @@ async def test_view_sets_last_seen(client, seeded_biz, session, clock):
     t = (await session.scalars(select(Ticket).where(Ticket.token == token))).one()
     await session.refresh(t)
     assert t.last_seen_at == clock.now()
+
+
+async def test_cancel_ticket(client, seeded_biz, clock, fake_publisher: FakePublisher):
+    token = (await _join(client, seeded_biz))["token"]
+    r = await client.post(f"/api/public/tickets/{token}/cancel")
+    assert r.status_code == 200 and r.json()["status"] == "cancelled"
+    assert r.json()["position"] is None
+    again = await client.post(f"/api/public/tickets/{token}/cancel")
+    assert again.status_code == 409
+    assert [e for _, e in fake_publisher.calls] == ["joined", "cancelled"]
