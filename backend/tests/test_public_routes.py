@@ -132,3 +132,20 @@ async def test_cancel_ticket(client, seeded_biz, clock, fake_publisher: FakePubl
     again = await client.post(f"/api/public/tickets/{token}/cancel")
     assert again.status_code == 409
     assert [e for _, e in fake_publisher.calls] == ["joined", "cancelled"]
+
+
+async def test_join_strips_name_and_rejects_blank(client, seeded_biz, session, clock):
+    from sqlalchemy import select
+
+    from app.models import Ticket
+
+    url = f"/api/public/businesses/{seeded_biz.slug}/tickets"
+    for blank in ("   ", "\t\n"):
+        r = await client.post(
+            url, json={"service_id": str(seeded_biz.svc_a), "customer_name": blank}
+        )
+        assert r.status_code == 422, blank
+    padded = "  " + "x" * 60 + "  "  # 60 chars after stripping is allowed
+    token = (await _join(client, seeded_biz, padded))["token"]
+    t = (await session.scalars(select(Ticket).where(Ticket.token == token))).one()
+    assert t.customer_name == "x" * 60
