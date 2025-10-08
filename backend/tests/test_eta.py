@@ -122,3 +122,10 @@ def test_tie_broken_by_position_key():
 def test_missing_stats_raises_keyerror():
     with pytest.raises(KeyError):
         predict_queue(NOW, [counter([A])], tickets(A, 1), {})
+
+
+def test_inputs_not_mutated():
+    c = counter([A], busy=A, since=NOW)
+    before = (c.is_open, c.busy_service_id, c.busy_since, c.service_ids)
+    predict_queue(NOW, [c], tickets(A, 2), {A: ServiceStats(600, 0)})
+    assert (c.is_open, c.busy_service_id, c.busy_since, c.service_ids) == before
