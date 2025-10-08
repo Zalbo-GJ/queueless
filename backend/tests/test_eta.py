@@ -75,3 +75,10 @@ def test_all_counters_paused_all_none():
     t = tickets(A, 2)
     r = predict_queue(NOW, [counter([A], is_open=False)], t, {A: ServiceStats(600, 0)})
     assert r == {t[0].id: None, t[1].id: None}
+
+
+def test_paused_counter_busy_ignored_entirely():
+    t = tickets(A, 1)
+    paused = counter([A], is_open=False, busy=A, since=NOW)
+    r = predict_queue(NOW, [paused, counter([A])], t, {A: ServiceStats(600, 0)})
+    assert r[t[0].id].p50_s == 0
