@@ -33,3 +33,10 @@ def test_single_idle_counter_two_waiting():
     assert e1.predicted_call_at == NOW
     assert (e2.position, e2.p50_s) == (2, 600)
     assert e2.predicted_call_at == NOW + timedelta(seconds=600)
+
+
+def test_busy_counter_overrun_floors_at_60s():
+    t = tickets(A, 1)
+    c = counter([A], busy=A, since=NOW - timedelta(minutes=20))
+    r = predict_queue(NOW, [c], t, {A: ServiceStats(600, 0)})
+    assert r[t[0].id].p50_s == 60
