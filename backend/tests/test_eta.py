@@ -94,3 +94,9 @@ def test_range_widens_with_queue_depth():
     assert w[2] > w[1]
     assert r[t[1].id].p10_s == pytest.approx(600 - 1.28 * 120)
     assert r[t[2].id].p90_s == pytest.approx(1200 + 1.28 * math.sqrt(2) * 120)
+
+
+def test_p10_floored_at_zero():
+    t = tickets(A, 2)
+    r = predict_queue(NOW, [counter([A])], t, {A: ServiceStats(100, 500)})
+    assert r[t[1].id].p10_s == 0
