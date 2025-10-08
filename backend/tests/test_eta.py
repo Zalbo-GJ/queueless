@@ -54,3 +54,10 @@ def test_busy_since_none_treated_as_now():
     c = counter([A], busy=A, since=None)
     r = predict_queue(NOW, [c], t, {A: ServiceStats(600, 0)})
     assert r[t[0].id].p50_s == 600
+
+
+def test_two_counters_split_work():
+    t = tickets(A, 3)
+    r = predict_queue(NOW, [counter([A]), counter([A])], t, {A: ServiceStats(600, 0)})
+    assert [r[x.id].p50_s for x in t] == [0, 0, 600]
+    assert [r[x.id].position for x in t] == [1, 2, 3]
