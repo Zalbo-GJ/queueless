@@ -40,3 +40,10 @@ def test_busy_counter_overrun_floors_at_60s():
     c = counter([A], busy=A, since=NOW - timedelta(minutes=20))
     r = predict_queue(NOW, [c], t, {A: ServiceStats(600, 0)})
     assert r[t[0].id].p50_s == 60
+
+
+def test_busy_counter_partial_progress():
+    t = tickets(A, 1)
+    c = counter([A], busy=A, since=NOW - timedelta(minutes=4))
+    r = predict_queue(NOW, [c], t, {A: ServiceStats(600, 0)})
+    assert r[t[0].id].p50_s == 360
