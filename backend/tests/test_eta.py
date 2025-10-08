@@ -111,3 +111,9 @@ def test_position_follows_predicted_call_order_across_services():
     assert [r[x.id].p50_s for x in a + b] == [0, 600, 0, 60]
     # order: a1(0,k1), b1(0,k3), b2(60), a2(600)
     assert [r[x.id].position for x in a + b] == [1, 4, 2, 3]
+
+
+def test_tie_broken_by_position_key():
+    t = tickets(A, 2)
+    r = predict_queue(NOW, [counter([A]), counter([A])], t, {A: ServiceStats(600, 0)})
+    assert (r[t[0].id].position, r[t[1].id].position) == (1, 2)
