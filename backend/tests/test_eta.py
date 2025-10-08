@@ -82,3 +82,15 @@ def test_paused_counter_busy_ignored_entirely():
     paused = counter([A], is_open=False, busy=A, since=NOW)
     r = predict_queue(NOW, [paused, counter([A])], t, {A: ServiceStats(600, 0)})
     assert r[t[0].id].p50_s == 0
+
+
+def test_range_widens_with_queue_depth():
+    t = tickets(A, 3)
+    r = predict_queue(NOW, [counter([A])], t, {A: ServiceStats(600, 120)})
+    w = [r[x.id].p90_s - r[x.id].p10_s for x in t]
+    assert w[0] == 0
+    assert w[1] == pytest.approx(2 * 1.28 * 120)
+    assert w[2] == pytest.approx(2 * 1.28 * math.sqrt(2) * 120)
+    assert w[2] > w[1]
+    assert r[t[1].id].p10_s == pytest.approx(600 - 1.28 * 120)
+    assert r[t[2].id].p90_s == pytest.approx(1200 + 1.28 * math.sqrt(2) * 120)
