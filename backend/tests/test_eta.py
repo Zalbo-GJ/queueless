@@ -117,3 +117,8 @@ def test_tie_broken_by_position_key():
     t = tickets(A, 2)
     r = predict_queue(NOW, [counter([A]), counter([A])], t, {A: ServiceStats(600, 0)})
     assert (r[t[0].id].position, r[t[1].id].position) == (1, 2)
+
+
+def test_missing_stats_raises_keyerror():
+    with pytest.raises(KeyError):
+        predict_queue(NOW, [counter([A])], tickets(A, 1), {})
