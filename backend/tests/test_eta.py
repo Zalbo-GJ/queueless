@@ -129,3 +129,9 @@ def test_inputs_not_mutated():
     before = (c.is_open, c.busy_service_id, c.busy_since, c.service_ids)
     predict_queue(NOW, [c], tickets(A, 2), {A: ServiceStats(600, 0)})
     assert (c.is_open, c.busy_service_id, c.busy_since, c.service_ids) == before
+
+
+def test_waiting_order_independent_of_input_order():
+    t = tickets(A, 2)
+    r = predict_queue(NOW, [counter([A])], list(reversed(t)), {A: ServiceStats(600, 0)})
+    assert r[t[0].id].p50_s == 0 and r[t[1].id].p50_s == 600
