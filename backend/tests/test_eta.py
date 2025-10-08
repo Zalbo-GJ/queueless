@@ -1,0 +1,35 @@
+import math
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+import pytest
+
+from app.prediction.estimator import ServiceStats
+from app.prediction.eta import CounterState, WaitingTicket, predict_queue
+
+NOW = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
+A, B = uuid4(), uuid4()
+
+
+def counter(services, *, cid=None, is_open=True, busy=None, since=None):
+    return CounterState(
+        id=cid or uuid4(),
+        service_ids=frozenset(services),
+        is_open=is_open,
+        busy_service_id=busy,
+        busy_since=since,
+    )
+
+
+def tickets(service, n, start=1.0):
+    return [WaitingTicket(uuid4(), service, start + i) for i in range(n)]
+
+
+def test_single_idle_counter_two_waiting():
+    t = tickets(A, 2)
+    r = predict_queue(NOW, [counter([A])], t, {A: ServiceStats(600, 0)})
+    e1, e2 = r[t[0].id], r[t[1].id]
+    assert (e1.position, e1.p50_s, e1.p10_s, e1.p90_s) == (1, 0, 0, 0)
+    assert e1.predicted_call_at == NOW
+    assert (e2.position, e2.p50_s) == (2, 600)
+    assert e2.predicted_call_at == NOW + timedelta(seconds=600)
