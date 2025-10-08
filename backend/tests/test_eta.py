@@ -69,3 +69,9 @@ def test_ticket_with_no_open_eligible_counter_is_none():
     r = predict_queue(NOW, [counter([A])], ta + tb, stats)
     assert r[ta[0].id].position == 1
     assert r[tb[0].id] is None
+
+
+def test_all_counters_paused_all_none():
+    t = tickets(A, 2)
+    r = predict_queue(NOW, [counter([A], is_open=False)], t, {A: ServiceStats(600, 0)})
+    assert r == {t[0].id: None, t[1].id: None}
