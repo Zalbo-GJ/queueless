@@ -100,3 +100,14 @@ def test_p10_floored_at_zero():
     t = tickets(A, 2)
     r = predict_queue(NOW, [counter([A])], t, {A: ServiceStats(100, 500)})
     assert r[t[1].id].p10_s == 0
+
+
+def test_position_follows_predicted_call_order_across_services():
+    # Counter 1 serves A only (slow, 600s); counter 2 serves B only (fast, 60s).
+    # Queue order by key: a1, a2, b1, b2. b2 is called before a2.
+    a, b = tickets(A, 2, 1.0), tickets(B, 2, 3.0)
+    stats = {A: ServiceStats(600, 0), B: ServiceStats(60, 0)}
+    r = predict_queue(NOW, [counter([A]), counter([B])], a + b, stats)
+    assert [r[x.id].p50_s for x in a + b] == [0, 600, 0, 60]
+    # order: a1(0,k1), b1(0,k3), b2(60), a2(600)
+    assert [r[x.id].position for x in a + b] == [1, 4, 2, 3]
