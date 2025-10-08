@@ -61,3 +61,11 @@ def test_two_counters_split_work():
     r = predict_queue(NOW, [counter([A]), counter([A])], t, {A: ServiceStats(600, 0)})
     assert [r[x.id].p50_s for x in t] == [0, 0, 600]
     assert [r[x.id].position for x in t] == [1, 2, 3]
+
+
+def test_ticket_with_no_open_eligible_counter_is_none():
+    ta, tb = tickets(A, 1), tickets(B, 1, start=2.0)
+    stats = {A: ServiceStats(600, 0), B: ServiceStats(600, 0)}
+    r = predict_queue(NOW, [counter([A])], ta + tb, stats)
+    assert r[ta[0].id].position == 1
+    assert r[tb[0].id] is None
