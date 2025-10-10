@@ -135,3 +135,7 @@ def test_waiting_order_independent_of_input_order():
     t = tickets(A, 2)
     r = predict_queue(NOW, [counter([A])], list(reversed(t)), {A: ServiceStats(600, 0)})
     assert r[t[0].id].p50_s == 0 and r[t[1].id].p50_s == 600
+
+
+def test_empty():
+    assert predict_queue(NOW, [], [], {}) == {}
