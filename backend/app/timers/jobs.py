@@ -197,3 +197,18 @@ async def still_coming_timeout(ctx: JobContext, ticket_id: str, requested_iso: s
             event = "no_show"
         await session.commit()
     await ctx["publisher"].queue_changed(queue_id, event)
+
+
+async def deliver(ctx: JobContext, notification_id: str) -> None:
+    nid = uuid.UUID(notification_id)
+    async with ctx["sessionmaker"]() as session:
+        clock = await clock_for_notification(session, ctx["clock"], nid)
+        await deliver_notification(
+            session,
+            nid,
+            ctx["sms"],
+            ctx["push"],
+            clock.now(),
+            ctx["settings"].public_base_url,
+        )
+        await session.commit()
