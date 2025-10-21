@@ -354,3 +354,45 @@ async def test_no_leave_now_without_travel(
     assert await _rows(session, t.id, "leave_now") == []
     view = await ticket_view(session, t.token, clock)
     assert view.travel_time_min is None and view.leave_at is None
+
+
+# ---- travel endpoint ----
+
+
+async def test_travel_endpoint_validates(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    city: Business,
+    clock: FixedClock,
+    fake_publisher: FakePublisher,
+) -> None:
+    svc = await _service(session, city)
+    counter = await _counter(session, city, svc)
+    first = await join_queue(session, city, svc.id, "First", None, clock)
+    t = await join_queue(session, city, svc.id, "Ann", None, clock)
+    await session.commit()
+    first_token, token, qid = first.token, t.token, t.queue_id
+
+    for bad in (241, -1, "x", None):
+        r = await client.post(f"/api/public/tickets/{token}/travel", json={"travel_time_min": bad})
+        assert r.status_code == 422, bad
+
+    r = await client.post("/api/public/tickets/nope/travel", json={"travel_time_min": 5})
+    assert r.status_code == 404
+
+    await call_next(session, counter, "staff", clock)
+    await session.commit()
+    r = await client.post(f"/api/public/tickets/{first_token}/travel", json={"travel_time_min": 5})
+    assert r.status_code == 409
+    assert r.json()["detail"] == "invalid_transition"
+
+    r = await client.post(f"/api/public/tickets/{token}/travel", json={"travel_time_min": 15})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["travel_time_min"] == 15
+    assert body["leave_at"] is not None
+    assert fake_publisher.calls == [(qid, "travel_set")]
+
+    r = await client.post(f"/api/public/tickets/{token}/travel", json={"travel_time_min": 0})
+    assert r.status_code == 200
+    assert r.json()["travel_time_min"] == 0
