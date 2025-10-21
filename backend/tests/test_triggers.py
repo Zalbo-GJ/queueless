@@ -176,3 +176,30 @@ async def test_grace_defer_by_counts_down(
     sched = RecordingScheduler()
     await evaluate_queue(session, t.queue_id, clock, sched, BASE)
     assert [c[2] for c in sched.calls if c[0] == "grace_expiry"] == [0.0]
+
+
+async def test_grace_expiry_after_start_does_nothing(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    city: Business,
+    clock: FixedClock,
+) -> None:
+    svc = await _service(session, city)
+    counter = await _counter(session, city, svc)
+    t = await join_queue(session, city, svc.id, "Ann", None, clock)
+    await session.commit()
+    called = await call_next(session, counter, "staff", clock)
+    assert called is not None and called.called_at is not None
+    iso = called.called_at.isoformat()
+    await session.commit()
+    clock.advance(30)
+    await start_service(session, counter, "staff", clock)
+    await session.commit()
+
+    clock.advance(150)
+    pub = FakePublisher()
+    await grace_expiry(_ctx(sessionmaker, clock, RecordingScheduler(), pub), str(t.id), iso)
+    ticket = await _fresh(session, Ticket, t.id)
+    assert ticket.status == TicketStatus.SERVING
+    assert pub.calls == []
+    assert await _rows(session, t.id, "no_show") == []
