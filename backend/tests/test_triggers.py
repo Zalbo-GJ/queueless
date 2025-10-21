@@ -1,0 +1,137 @@
+import asyncio
+import logging
+import uuid
+from typing import Any
+
+import httpx
+import pytest
+import pytest_asyncio
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.clock import FixedClock
+from app.config import Settings
+from app.models import (
+    Business,
+    Counter,
+    CounterService,
+    CounterStatus,
+    Notification,
+    NotificationChannel,
+    Service,
+    Ticket,
+    TicketStatus,
+)
+from app.notifications.channels import ConsoleSmsProvider
+from app.queueing.operations import call_next, join_queue, skip, start_service
+from app.queueing.snapshot import build_staff_snapshot, ticket_view
+from app.timers import jobs
+from app.timers.jobs import grace_expiry, process_queue
+from app.timers.scheduler import RecordingScheduler
+from app.timers.triggers import evaluate_queue
+from tests.conftest import FakePublisher
+
+BASE = "http://localhost:5173"
+_HOURS = {d: [["09:00", "17:00"]] for d in ("mon", "tue", "wed", "thu", "fri")} | {
+    "sat": [],
+    "sun": [],
+}
+
+
+@pytest_asyncio.fixture
+async def city(session: AsyncSession) -> Business:
+    b = Business(
+        slug="city-clinic",
+        name="City Clinic",
+        timezone="UTC",
+        opening_hours=_HOURS,
+        settings={"grace_period_s": 180, "skip_places": 3},
+    )
+    session.add(b)
+    await session.commit()
+    return b
+
+
+async def _service(session: AsyncSession, biz: Business, duration_s: int = 300) -> Service:
+    s = Service(business_id=biz.id, name="General", prefix="A", default_duration_s=duration_s)
+    session.add(s)
+    await session.commit()
+    return s
+
+
+async def _counter(session: AsyncSession, biz: Business, svc: Service) -> Counter:
+    c = Counter(business_id=biz.id, name="Counter 1", status=CounterStatus.OPEN)
+    session.add(c)
+    await session.flush()
+    session.add(CounterService(counter_id=c.id, service_id=svc.id))
+    await session.commit()
+    return c
+
+
+def _ctx(
+    sm: async_sessionmaker[AsyncSession],
+    clock: FixedClock,
+    sched: RecordingScheduler,
+    pub: FakePublisher,
+) -> dict[str, Any]:
+    return {
+        "sessionmaker": sm,
+        "clock": clock,
+        "scheduler": sched,
+        "publisher": pub,
+        "sms": ConsoleSmsProvider(),
+        "push": None,
+        "settings": Settings(database_url="x", redis_url="x", jwt_secret="x"),
+    }
+
+
+async def _rows(session: AsyncSession, ticket_id: uuid.UUID, kind: str) -> list[Notification]:
+    return list(
+        await session.scalars(
+            select(Notification)
+            .where(Notification.ticket_id == ticket_id, Notification.kind == kind)
+            .execution_options(populate_existing=True)
+        )
+    )
+
+
+async def _fresh(session: AsyncSession, model: Any, id_: uuid.UUID) -> Any:
+    return await session.get(model, id_, populate_existing=True)
+
+
+# ---- grace ----
+
+
+async def test_grace_expiry_marks_no_show(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    city: Business,
+    clock: FixedClock,
+) -> None:
+    svc = await _service(session, city)
+    counter = await _counter(session, city, svc)
+    t = await join_queue(session, city, svc.id, "Ann", None, clock)
+    await session.commit()
+    called = await call_next(session, counter, "staff", clock)
+    assert called is not None and called.called_at is not None
+    iso = called.called_at.isoformat()
+    await session.commit()
+
+    sched = RecordingScheduler()
+    changed = await evaluate_queue(session, t.queue_id, clock, sched, BASE)
+    await session.commit()
+    assert changed is False  # scheduling a timer alone is not a change
+    grace = [c for c in sched.calls if c[0] == "grace_expiry"]
+    assert grace == [("grace_expiry", (str(t.id), iso), 180.0, f"grace:{t.id}:{iso}")]
+
+    clock.advance(180)
+    pub = FakePublisher()
+    await grace_expiry(_ctx(sessionmaker, clock, sched, pub), str(t.id), iso)
+
+    ticket = await _fresh(session, Ticket, t.id)
+    assert ticket.status == TicketStatus.NO_SHOW
+    c = await _fresh(session, Counter, counter.id)
+    assert c.current_ticket_id is None
+    rows = await _rows(session, t.id, "no_show")
+    assert [r.channel for r in rows] == [NotificationChannel.IN_APP]
+    assert pub.calls == [(t.queue_id, "no_show")]
