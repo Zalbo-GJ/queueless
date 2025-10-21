@@ -259,3 +259,52 @@ async def test_almost_fires_once(session: AsyncSession, city: Business, clock: F
     second = await _rows(session, tickets[1].id, "almost")
     assert {r.text for r in second} == {"You're #2 in line at City Clinic — get ready."}
     assert await _rows(session, tickets[0].id, "almost") == []  # position 1
+
+
+async def test_concurrent_evaluate_no_duplicates(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    city: Business,
+    clock: FixedClock,
+) -> None:
+    svc = await _service(session, city)
+    await _counter(session, city, svc)
+    tickets = [
+        await join_queue(session, city, svc.id, f"C{i}", "+15550001", clock) for i in range(3)
+    ]
+    late = await join_queue(session, city, svc.id, "Late", "+15550002", clock)
+    late.travel_time_min = 60  # leave_at is already in the past
+    await session.commit()
+    qid = tickets[0].queue_id
+
+    async def run() -> bool:
+        async with sessionmaker() as s:
+            changed = await evaluate_queue(s, qid, clock, RecordingScheduler(), BASE)
+            await s.commit()
+            return changed
+
+    results = await asyncio.gather(run(), run())
+    assert sorted(results) == [False, True]
+    for t in tickets[1:]:
+        rows = await _rows(session, t.id, "almost")
+        assert sorted(r.channel.value for r in rows) == ["in_app", "sms"]
+    rows = await _rows(session, late.id, "leave_now")
+    assert sorted(r.channel.value for r in rows) == ["in_app", "sms"]
+
+
+# ---- leave now ----
+
+
+async def _busy_counter_with_waiting(
+    session: AsyncSession, city: Business, clock: FixedClock, travel: int
+) -> Ticket:
+    """Counter busy with a 20-min service called now, so the next ticket is up at now + 20 min."""
+    svc = await _service(session, city, duration_s=1200)
+    counter = await _counter(session, city, svc)
+    await join_queue(session, city, svc.id, "First", None, clock)
+    await session.commit()
+    await call_next(session, counter, "staff", clock)
+    t = await join_queue(session, city, svc.id, "Ann", None, clock)
+    t.travel_time_min = travel
+    await session.commit()
+    return t
