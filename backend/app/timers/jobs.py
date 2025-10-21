@@ -212,3 +212,143 @@ async def deliver(ctx: JobContext, notification_id: str) -> None:
             ctx["settings"].public_base_url,
         )
         await session.commit()
+
+
+async def tick_active(ctx: JobContext) -> None:
+    """Every 30 s: re-run process_queue for each today-queue with waiting or called tickets.
+
+    "Today" is per business: a sandbox's queue is dated by its simulated clock.
+    """
+    async with ctx["sessionmaker"]() as session:
+        rows = (
+            await session.execute(
+                select(Queue.id, Queue.date, Business)
+                .join(Business, Business.id == Queue.business_id)
+                .where(
+                    select(Ticket.id)
+                    .where(
+                        Ticket.queue_id == Queue.id,
+                        Ticket.status.in_([TicketStatus.WAITING, TicketStatus.CALLED]),
+                    )
+                    .exists()
+                )
+            )
+        ).all()
+    for qid, qdate, biz in rows:
+        try:
+            today = local_date(biz.timezone, business_clock(ctx["clock"], biz).now())
+        except Exception:  # one bad business must not stop the tick for everyone
+            log.exception("tick_active: skipping queue %s of business %s", qid, biz.id)
+            continue
+        if qdate == today:
+            await ctx["scheduler"].enqueue("process_queue", str(qid))
+
+
+async def expire_stale_job(ctx: JobContext) -> None:
+    """Every minute: expire tickets left over from a previous business-local day."""
+    async with ctx["sessionmaker"]() as session:
+        queue_ids = await expire_stale(session, ctx["clock"])
+        await session.commit()
+    for qid in queue_ids:
+        await ctx["publisher"].queue_changed(qid, "expired")
+
+
+async def expire_sandboxes_job(ctx: JobContext) -> None:
+    """Every minute: delete demo sandboxes older than 60 real minutes, with all their rows."""
+    async with ctx["sessionmaker"]() as session:
+        n = await delete_expired_sandboxes(session, ctx["clock"].now())
+    if n:
+        log.info("expire_sandboxes_job: deleted %d sandbox(es)", n)
+
+
+SIM_BACKOFF_CAP_S = 30.0
+
+
+def sim_retry_delay(failures: int) -> float:
+    """Real seconds until the next tick: TICK_REAL_S, doubled per consecutive failure, <= 30."""
+    return float(min(SIM_BACKOFF_CAP_S, TICK_REAL_S * 2 ** max(0, failures)))
+
+
+async def sim_tick(
+    ctx: JobContext, business_id: str, generation: str, n: str = "0", failures: str = "0"
+) -> None:
+    """One simulator tick of a sandbox, then the next one TICK_REAL_S real seconds later.
+
+    Generation guard: a deleted or expired sandbox, a paused simulation or a stale generation
+    (the visitor paused and restarted) ends this chain without rescheduling. The business row
+    is locked FOR NO KEY UPDATE for the tick, so a Run/Pause toggle waits for it and the next
+    tick sees the toggle (joins' foreign-key KEY SHARE locks are not blocked). A malformed
+    settings["sim"] (business_clock raises) is deterministic, so it also ends the chain.
+
+    If the tick itself fails it is rolled back and logged and the chain is rescheduled with
+    backoff: `failures` (consecutive failed ticks) doubles the delay up to 30 s and resets to
+    0 after a success. Backoff rather than stopping, because a transient error (deadlock,
+    connection blip) must not end the demo; the sandbox's 60-minute expiry bounds the rest.
+    The error is re-raised for arq.
+    """
+    try:
+        bid = uuid.UUID(business_id)
+        gen = int(generation)
+        step = int(n)
+        failed = int(failures)
+    except ValueError:
+        log.warning("sim_tick: bad args %r %r %r %r", business_id, generation, n, failures)
+        return
+    base = ctx["clock"]
+    error: Exception | None = None
+    pairs: list[tuple[uuid.UUID, str]] = []
+    queue_id: uuid.UUID | None = None
+    async with ctx["sessionmaker"]() as session:
+        biz = (
+            await session.execute(
+                select(Business)
+                .where(Business.id == bid)
+                .with_for_update(key_share=True)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        sim = None if biz is None else (biz.settings or {}).get("sim")
+        if (
+            biz is None
+            or not biz.is_demo
+            or not isinstance(sim, dict)
+            or not sim.get("running")
+            or sim.get("generation") != gen
+            or sandbox_expires_at(biz) <= base.now()
+        ):
+            await session.rollback()
+            return
+        try:
+            clock = business_clock(base, biz)
+        except ValueError:
+            log.exception("sim_tick: malformed settings.sim of business %s; stopping", bid)
+            await session.rollback()
+            return
+        try:
+            queue_id = (await get_or_create_today_queue(session, biz, clock)).id
+            rng = random.Random(f"{business_id}:{generation}:{n}")
+            pairs = await run_tick(session, biz, clock, rng, first=step == 0)
+            await session.commit()
+        except Exception as exc:
+            await session.rollback()
+            log.exception("sim_tick failed for business %s (tick %s)", bid, step)
+            error = exc
+            pairs, queue_id = [], None
+    for qid, event_type in pairs:
+        await ctx["publisher"].queue_changed(qid, event_type)
+    if queue_id is not None:
+        # Timers (grace, almost / leave-now) run on simulated time: re-evaluate every tick,
+        # not just on the 30 real-second tick_active (= 5 simulated minutes).
+        await ctx["scheduler"].enqueue("process_queue", str(queue_id))
+    failed = failed + 1 if error is not None else 0
+    await ctx["scheduler"].enqueue(
+        "sim_tick",
+        business_id,
+        generation,
+        str(step + 1),
+        str(failed),
+        defer_by=sim_retry_delay(failed),
+        job_id=f"sim:{business_id}:{generation}:{step + 1}",
+    )
+    if error is not None:
+        raise error
