@@ -233,3 +233,29 @@ async def test_grace_expiry_for_old_call_does_nothing(
     ticket = await _fresh(session, Ticket, t.id)
     assert ticket.status == TicketStatus.CALLED
     assert pub.calls == []
+
+
+# ---- almost there ----
+
+
+async def test_almost_fires_once(session: AsyncSession, city: Business, clock: FixedClock) -> None:
+    svc = await _service(session, city)
+    await _counter(session, city, svc)
+    tickets = [
+        await join_queue(session, city, svc.id, f"C{i}", "+15550001", clock) for i in range(3)
+    ]
+    await session.commit()
+    qid = tickets[0].queue_id
+
+    sched = RecordingScheduler()
+    assert await evaluate_queue(session, qid, clock, sched, BASE) is True
+    await session.commit()
+    assert await evaluate_queue(session, qid, clock, sched, BASE) is False
+    await session.commit()
+
+    third = await _rows(session, tickets[2].id, "almost")
+    assert sorted(r.channel.value for r in third) == ["in_app", "sms"]
+    assert {r.text for r in third} == {"You're #3 in line at City Clinic — get ready."}
+    second = await _rows(session, tickets[1].id, "almost")
+    assert {r.text for r in second} == {"You're #2 in line at City Clinic — get ready."}
+    assert await _rows(session, tickets[0].id, "almost") == []  # position 1
