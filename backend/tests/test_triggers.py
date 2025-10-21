@@ -135,3 +135,29 @@ async def test_grace_expiry_marks_no_show(
     rows = await _rows(session, t.id, "no_show")
     assert [r.channel for r in rows] == [NotificationChannel.IN_APP]
     assert pub.calls == [(t.queue_id, "no_show")]
+
+
+async def test_grace_expiry_counter_mismatch_warns_and_does_nothing(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    city: Business,
+    clock: FixedClock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    svc = await _service(session, city)
+    counter = await _counter(session, city, svc)
+    t = await join_queue(session, city, svc.id, "Ann", None, clock)
+    await session.commit()
+    called = await call_next(session, counter, "staff", clock)
+    assert called is not None and called.called_at is not None
+    iso = called.called_at.isoformat()
+    counter.current_ticket_id = None  # inconsistent state: counter no longer holds the ticket
+    await session.commit()
+
+    clock.advance(180)
+    pub = FakePublisher()
+    with caplog.at_level(logging.WARNING, logger="app.timers.jobs"):
+        await grace_expiry(_ctx(sessionmaker, clock, RecordingScheduler(), pub), str(t.id), iso)
+    assert (await _fresh(session, Ticket, t.id)).status == TicketStatus.CALLED
+    assert pub.calls == []
+    assert any("grace_expiry" in r.message for r in caplog.records)
