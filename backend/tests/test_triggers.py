@@ -203,3 +203,33 @@ async def test_grace_expiry_after_start_does_nothing(
     assert ticket.status == TicketStatus.SERVING
     assert pub.calls == []
     assert await _rows(session, t.id, "no_show") == []
+
+
+async def test_grace_expiry_for_old_call_does_nothing(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    city: Business,
+    clock: FixedClock,
+) -> None:
+    svc = await _service(session, city)
+    counter = await _counter(session, city, svc)
+    t = await join_queue(session, city, svc.id, "Ann", None, clock)
+    await session.commit()
+    first = await call_next(session, counter, "staff", clock)
+    assert first is not None and first.called_at is not None
+    iso1 = first.called_at.isoformat()
+    await session.commit()
+    clock.advance(20)
+    await skip(session, counter, "staff", clock)
+    await session.commit()
+    clock.advance(20)
+    second = await call_next(session, counter, "staff", clock)
+    assert second is not None and second.id == t.id
+    await session.commit()
+
+    clock.advance(180)
+    pub = FakePublisher()
+    await grace_expiry(_ctx(sessionmaker, clock, RecordingScheduler(), pub), str(t.id), iso1)
+    ticket = await _fresh(session, Ticket, t.id)
+    assert ticket.status == TicketStatus.CALLED
+    assert pub.calls == []
