@@ -308,3 +308,21 @@ async def _busy_counter_with_waiting(
     t.travel_time_min = travel
     await session.commit()
     return t
+
+
+async def test_leave_now_when_due(session: AsyncSession, city: Business, clock: FixedClock) -> None:
+    t = await _busy_counter_with_waiting(session, city, clock, travel=10)
+    sched = RecordingScheduler()
+    await evaluate_queue(session, t.queue_id, clock, sched, BASE)
+    await session.commit()
+    assert await _rows(session, t.id, "leave_now") == []  # leave_at = now + 5 min
+
+    clock.advance(6 * 60)
+    assert await evaluate_queue(session, t.queue_id, clock, sched, BASE) is True
+    await session.commit()
+    await evaluate_queue(session, t.queue_id, clock, sched, BASE)
+    await session.commit()
+    rows = await _rows(session, t.id, "leave_now")
+    assert len(rows) == 1
+    assert "you're up in about" in rows[0].text
+    assert rows[0].text == "Time to leave for City Clinic — you're up in about 14 min."
