@@ -95,3 +95,53 @@ async def evaluate_queue(
             "grace_expiry", str(t.id), iso, defer_by=defer_by, job_id=grace_job_id(t.id, iso)
         )
     return changed
+
+
+async def _ask_still_coming(
+    session: AsyncSession,
+    t: Ticket,
+    unseen_cutoff: datetime,
+    now: datetime,
+    business: str,
+    base_url: str,
+) -> bool:
+    """Set still_coming_requested_at if the ticket has been quiet; notify. True if asked.
+
+    The dedupe key is the request time, so every new ask notifies on all channels.
+
+    A conditional UPDATE, so a concurrent evaluate or a confirm / page visit committed
+    meanwhile makes it match nothing (Postgres re-checks the WHERE after the row lock).
+    """
+    asked = (
+        await session.execute(
+            update(Ticket)
+            .where(
+                Ticket.id == t.id,
+                Ticket.status == TicketStatus.WAITING,
+                Ticket.still_coming_requested_at.is_(None),
+                func.coalesce(Ticket.last_seen_at, Ticket.joined_at) < unseen_cutoff,
+            )
+            .values(still_coming_requested_at=now)
+            .returning(Ticket.id)
+            .execution_options(synchronize_session="fetch")
+        )
+    ).scalar_one_or_none()
+    if asked is None:
+        return False
+    text = message(
+        NotificationKind.STILL_COMING, business=business, ticket_url=ticket_url(base_url, t.token)
+    )
+    await notify(session, t, NotificationKind.STILL_COMING, f"still:{now.isoformat()}", text, now)
+    return True
+
+
+async def _schedule_still_timeout(
+    scheduler: Scheduler, t: Ticket, reply: timedelta, now: datetime, clock: Clock
+) -> None:
+    requested = t.still_coming_requested_at
+    assert requested is not None
+    iso = requested.isoformat()
+    defer_by = real_seconds(clock, max(0.0, (requested + reply - now).total_seconds()))
+    await scheduler.enqueue(
+        "still_coming_timeout", str(t.id), iso, defer_by=defer_by, job_id=still_job_id(t.id, iso)
+    )
