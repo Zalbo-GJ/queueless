@@ -340,3 +340,17 @@ async def test_leave_now_immediate_when_already_late(
     await session.commit()
     rows = await _rows(session, t.id, "leave_now")
     assert len(rows) == 1
+
+
+async def test_no_leave_now_without_travel(
+    session: AsyncSession, city: Business, clock: FixedClock
+) -> None:
+    t = await _busy_counter_with_waiting(session, city, clock, travel=0)
+    t.travel_time_min = None
+    await session.commit()
+    clock.advance(30 * 60)
+    await evaluate_queue(session, t.queue_id, clock, RecordingScheduler(), BASE)
+    await session.commit()
+    assert await _rows(session, t.id, "leave_now") == []
+    view = await ticket_view(session, t.token, clock)
+    assert view.travel_time_min is None and view.leave_at is None
