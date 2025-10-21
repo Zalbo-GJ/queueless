@@ -161,3 +161,18 @@ async def test_grace_expiry_counter_mismatch_warns_and_does_nothing(
     assert (await _fresh(session, Ticket, t.id)).status == TicketStatus.CALLED
     assert pub.calls == []
     assert any("grace_expiry" in r.message for r in caplog.records)
+
+
+async def test_grace_defer_by_counts_down(
+    session: AsyncSession, city: Business, clock: FixedClock
+) -> None:
+    svc = await _service(session, city)
+    counter = await _counter(session, city, svc)
+    t = await join_queue(session, city, svc.id, "Ann", None, clock)
+    await session.commit()
+    await call_next(session, counter, "staff", clock)
+    await session.commit()
+    clock.advance(200)  # past the deadline: floored at 0
+    sched = RecordingScheduler()
+    await evaluate_queue(session, t.queue_id, clock, sched, BASE)
+    assert [c[2] for c in sched.calls if c[0] == "grace_expiry"] == [0.0]
