@@ -426,3 +426,31 @@ async def test_process_queue_publishes_only_on_change(
 
     await process_queue(_ctx(sessionmaker, clock, sched, pub), str(qid))
     assert pub.calls == [(qid, "timers")]
+
+
+async def test_process_queue_enqueues_deliveries_when_evaluation_fails(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    city: Business,
+    clock: FixedClock,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    svc = await _service(session, city)
+    t = await join_queue(session, city, svc.id, "Ann", "+15550001", clock)
+    await session.commit()
+    joined_sms = [r for r in await _rows(session, t.id, "joined") if r.channel.value == "sms"]
+    assert len(joined_sms) == 1
+
+    async def boom(*args: Any, **kwargs: Any) -> bool:
+        raise RuntimeError("trigger bug")
+
+    monkeypatch.setattr(jobs, "evaluate_queue", boom)
+    pub = FakePublisher()
+    sched = RecordingScheduler()
+    with caplog.at_level(logging.ERROR, logger="app.timers.jobs"):
+        with pytest.raises(RuntimeError, match="trigger bug"):
+            await process_queue(_ctx(sessionmaker, clock, sched, pub), str(t.queue_id))
+    assert ("deliver", (str(joined_sms[0].id),), 0.0, f"deliver:{joined_sms[0].id}") in sched.calls
+    assert pub.calls == []
+    assert any("evaluate_queue failed" in r.message for r in caplog.records)
