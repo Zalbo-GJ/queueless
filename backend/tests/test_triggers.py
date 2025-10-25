@@ -396,3 +396,33 @@ async def test_travel_endpoint_validates(
     r = await client.post(f"/api/public/tickets/{token}/travel", json={"travel_time_min": 0})
     assert r.status_code == 200
     assert r.json()["travel_time_min"] == 0
+
+
+# ---- process_queue / staff snapshot ----
+
+
+async def test_process_queue_publishes_only_on_change(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    city: Business,
+    clock: FixedClock,
+) -> None:
+    svc = await _service(session, city)
+    await _counter(session, city, svc)
+    tickets = [
+        await join_queue(session, city, svc.id, f"C{i}", "+15550001", clock) for i in range(2)
+    ]
+    await session.commit()
+    qid = tickets[0].queue_id
+    pub = FakePublisher()
+    sched = RecordingScheduler()
+    await process_queue(_ctx(sessionmaker, clock, sched, pub), str(qid))
+    assert pub.calls == [(qid, "timers")]
+    almost_sms = [
+        r for r in await _rows(session, tickets[1].id, "almost") if r.channel.value == "sms"
+    ]
+    assert len(almost_sms) == 1
+    assert f"deliver:{almost_sms[0].id}" in {c[3] for c in sched.calls}
+
+    await process_queue(_ctx(sessionmaker, clock, sched, pub), str(qid))
+    assert pub.calls == [(qid, "timers")]
