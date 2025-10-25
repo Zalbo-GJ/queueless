@@ -454,3 +454,18 @@ async def test_process_queue_enqueues_deliveries_when_evaluation_fails(
     assert ("deliver", (str(joined_sms[0].id),), 0.0, f"deliver:{joined_sms[0].id}") in sched.calls
     assert pub.calls == []
     assert any("evaluate_queue failed" in r.message for r in caplog.records)
+
+
+async def test_staff_snapshot_has_called_at_and_grace(
+    session: AsyncSession, city: Business, clock: FixedClock
+) -> None:
+    svc = await _service(session, city)
+    counter = await _counter(session, city, svc)
+    await join_queue(session, city, svc.id, "Ann", None, clock)
+    await session.commit()
+    await call_next(session, counter, "staff", clock)
+    await session.commit()
+    snap = await build_staff_snapshot(session, city.id, clock)
+    assert snap.grace_period_s == 180
+    current = snap.counters[0].current
+    assert current is not None and current.called_at == clock.now()
