@@ -99,3 +99,22 @@ async def _make_ticket_with_rows(
     session.add_all(rows)
     await session.commit()
     return rows
+
+
+async def test_process_queue_enqueues_pending_deliveries(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    biz: Business,
+    svc_a: Service,
+    clock: FixedClock,
+) -> None:
+    rows = await _make_ticket_with_rows(session, biz, svc_a, clock, 3, None)
+    rows[2].status = NotificationStatus.SENT
+    await session.commit()
+    t = await session.get(Ticket, rows[0].ticket_id)
+    assert t is not None
+    sched = RecordingScheduler()
+    await process_queue(_ctx(sessionmaker, clock, sched, ConsoleSmsProvider()), str(t.queue_id))
+    ids = {c[3] for c in sched.calls if c[0] == "deliver"}
+    assert ids == {f"deliver:{rows[0].id}", f"deliver:{rows[1].id}"}
+    assert all(c[3] == f"deliver:{c[1][0]}" for c in sched.calls)
