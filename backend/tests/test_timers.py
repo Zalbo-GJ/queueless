@@ -59,3 +59,43 @@ async def test_queue_change_enqueues_process_queue() -> None:
     await pub.queue_changed(qid, "joined")
     assert sched.calls == [("process_queue", (str(qid),), 0.0, None)]
     assert len(redis.published) == 1
+
+
+async def test_publish_and_scheduler_failures_are_independent() -> None:
+    sched = RecordingScheduler()
+    pub = RedisPublisher(_FakeRedis(fail=True), sched)  # type: ignore[arg-type]
+    await pub.queue_changed(uuid.uuid4(), "joined")
+    assert len(sched.calls) == 1
+
+    class Boom:
+        async def enqueue(self, *a: object, **k: object) -> None:
+            raise RuntimeError("x")
+
+    redis = _FakeRedis()
+    await RedisPublisher(redis, Boom()).queue_changed(uuid.uuid4(), "joined")  # type: ignore[arg-type]
+    assert len(redis.published) == 1
+
+
+async def _make_ticket_with_rows(
+    session: AsyncSession,
+    biz: Business,
+    svc: Service,
+    clock: FixedClock,
+    n: int,
+    phone: str | None = "+15550001",
+) -> list[Notification]:
+    t = await join_queue(session, biz, svc.id, "Ann", phone, clock)
+    rows = [
+        Notification(
+            ticket_id=t.id,
+            kind="joined",
+            channel=NotificationChannel.SMS,
+            status=NotificationStatus.PENDING,
+            dedupe_key=f"k{i}",
+            text="hi",
+        )
+        for i in range(n)
+    ]
+    session.add_all(rows)
+    await session.commit()
+    return rows
