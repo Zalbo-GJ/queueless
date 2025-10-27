@@ -123,3 +123,16 @@ async def test_not_asked_when_recently_seen(
         assert (await _fresh(session, Ticket, t.id)).still_coming_requested_at is None
         assert await _rows(session, t.id, "still_coming") == []
     assert [c for c in sched.calls if c[0] == "still_coming_timeout"] == []
+
+
+async def test_not_asked_beyond_position(
+    session: AsyncSession, city: Business, clock: FixedClock
+) -> None:
+    _, tickets = await _line(session, city, clock, ["A", "B", "C"])
+    clock.advance(31 * 60)
+    await evaluate_queue(session, tickets[0].queue_id, clock, RecordingScheduler(), BASE)
+    await session.commit()
+    asked = [
+        (await _fresh(session, Ticket, t.id)).still_coming_requested_at is not None for t in tickets
+    ]
+    assert asked == [True, True, False]  # positions 1, 2 (<= still_coming_position), 3
