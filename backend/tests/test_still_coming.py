@@ -106,3 +106,20 @@ async def test_still_coming_asked_when_unseen(
     sched2 = RecordingScheduler()
     assert await evaluate_queue(session, b.queue_id, clock, sched2, BASE) is False
     assert len(await _rows(session, b.id, "still_coming")) == 1
+
+
+async def test_not_asked_when_recently_seen(
+    session: AsyncSession, city: Business, clock: FixedClock
+) -> None:
+    _, tickets = await _line(session, city, clock, ["A", "B"])
+    clock.advance(31 * 60)
+    for t in tickets:
+        t.last_seen_at = clock.now() - timedelta(minutes=10)
+    await session.commit()
+    sched = RecordingScheduler()
+    await evaluate_queue(session, tickets[0].queue_id, clock, sched, BASE)
+    await session.commit()
+    for t in tickets:
+        assert (await _fresh(session, Ticket, t.id)).still_coming_requested_at is None
+        assert await _rows(session, t.id, "still_coming") == []
+    assert [c for c in sched.calls if c[0] == "still_coming_timeout"] == []
