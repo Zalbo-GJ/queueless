@@ -180,3 +180,73 @@ async def test_tick_active_only_busy_queues(
     sched = RecordingScheduler()
     await tick_active(_ctx(sessionmaker, clock, sched, ConsoleSmsProvider()))
     assert [c[:2] for c in sched.calls] == [("process_queue", (str(busy),))]
+
+
+async def test_worker_end_to_end(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    biz: Business,
+    svc_a: Service,
+    clock: FixedClock,
+    redis_url: str,
+) -> None:
+    """process_queue -> deliver through a real arq pool and Worker on the test Redis."""
+    from arq import create_pool
+    from arq.connections import RedisSettings
+    from arq.worker import Worker
+    from redis.asyncio import Redis
+
+    from app.timers.jobs import grace_expiry, still_coming_timeout
+    from app.timers.scheduler import ArqScheduler
+
+    ticket = await join_queue(session, biz, svc_a.id, "Ann", "+15550001", clock)
+    await session.commit()
+    sms_row = (
+        await session.execute(
+            select(Notification).where(
+                Notification.ticket_id == ticket.id,
+                Notification.channel == NotificationChannel.SMS,
+            )
+        )
+    ).scalar_one()
+    assert sms_row.status == NotificationStatus.PENDING
+    queue_id, sms_id = str(ticket.queue_id), sms_row.id
+
+    pool = await create_pool(RedisSettings.from_dsn(redis_url))
+    redis = Redis.from_url(redis_url)
+    try:
+        await pool.flushdb()
+        scheduler = ArqScheduler(pool)
+        sms = ConsoleSmsProvider()
+        ctx = {
+            "sessionmaker": sessionmaker,
+            "clock": clock,
+            "scheduler": scheduler,
+            "publisher": RedisPublisher(redis, scheduler),
+            "sms": sms,
+            "push": None,
+            "settings": Settings(database_url="x", redis_url=redis_url, jwt_secret="x"),
+        }
+        await pool.enqueue_job("process_queue", queue_id)
+        # A burst worker exits once the queue is empty, which can be before a job it ran has
+        # enqueued follow-ups (process_queue -> deliver), so drain in rounds. Worker.main()
+        # closes the pool it was given, so each round gets its own.
+        for _ in range(3):
+            worker_pool = await create_pool(RedisSettings.from_dsn(redis_url))
+            worker = Worker(
+                functions=[process_queue, deliver, grace_expiry, still_coming_timeout],
+                redis_pool=worker_pool,
+                burst=True,
+                ctx=dict(ctx),
+                keep_result=0,
+                handle_signals=False,
+            )
+            await worker.main()
+    finally:
+        await redis.aclose()
+        await pool.aclose()
+
+    session.expire_all()
+    row = await session.get(Notification, sms_id)
+    assert row is not None
+    assert row.status == NotificationStatus.SENT
