@@ -1,0 +1,108 @@
+import time
+import uuid
+from collections.abc import Iterator
+from datetime import datetime, timedelta
+
+import httpx
+import pytest
+import pytest_asyncio
+from fastapi import FastAPI
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from starlette.testclient import TestClient
+
+from app.clock import FixedClock
+from app.models import Business, QueueEvent, Service, Ticket, TicketStatus
+from app.queueing.operations import call_next, join_queue, move_back, skip
+from app.queueing.snapshot import ticket_view
+from app.realtime import routes as realtime_routes
+from app.timers.jobs import still_coming_timeout
+from app.timers.scheduler import RecordingScheduler
+from app.timers.triggers import evaluate_queue
+from tests.conftest import FakePublisher, Seeded
+from tests.test_realtime import _make_worker, recv
+from tests.test_triggers import _HOURS, BASE, _counter, _ctx, _fresh, _rows, _service
+
+MOVED_BACK = "We didn't hear from you, so we moved you back 3 places."
+
+
+@pytest_asyncio.fixture
+async def city(session: AsyncSession) -> Business:
+    b = Business(
+        slug="city-clinic",
+        name="City Clinic",
+        timezone="UTC",
+        opening_hours=_HOURS,
+        settings={"grace_period_s": 180, "skip_places": 3},
+    )
+    session.add(b)
+    await session.commit()
+    return b
+
+
+async def _line(
+    session: AsyncSession, city: Business, clock: FixedClock, names: list[str]
+) -> tuple[Service, list[Ticket]]:
+    svc = await _service(session, city)
+    await _counter(session, city, svc)
+    tickets = []
+    for n in names:  # distinct join times: position keys are join timestamps
+        tickets.append(await join_queue(session, city, svc.id, n, None, clock))
+        clock.advance(1)
+    await session.commit()
+    return svc, tickets
+
+
+async def _ask(
+    session: AsyncSession, clock: FixedClock, ticket: Ticket, sched: RecordingScheduler
+) -> str:
+    """Run evaluate_queue and return the iso of the ticket's still-coming request."""
+    await evaluate_queue(session, ticket.queue_id, clock, sched, BASE)
+    await session.commit()
+    t = await _fresh(session, Ticket, ticket.id)
+    assert t.still_coming_requested_at is not None
+    iso: str = t.still_coming_requested_at.isoformat()
+    return iso
+
+
+async def _order(session: AsyncSession, queue_id: uuid.UUID) -> list[str]:
+    rows = await session.scalars(
+        select(Ticket.customer_name)
+        .where(Ticket.queue_id == queue_id, Ticket.status == TicketStatus.WAITING)
+        .order_by(Ticket.position_key)
+        .execution_options(populate_existing=True)
+    )
+    return list(rows)
+
+
+async def test_still_coming_asked_when_unseen(
+    session: AsyncSession, city: Business, clock: FixedClock
+) -> None:
+    _, (a, b) = await _line(session, city, clock, ["A", "B"])
+    a.last_seen_at = clock.now() + timedelta(minutes=31)  # A has been looking: not asked
+    await session.commit()
+    clock.advance(31 * 60)
+    sched = RecordingScheduler()
+    assert await evaluate_queue(session, b.queue_id, clock, sched, BASE) is True
+    await session.commit()
+
+    t = await _fresh(session, Ticket, b.id)
+    assert t.still_coming_requested_at == clock.now()
+    rows = await _rows(session, b.id, "still_coming")
+    assert [r.dedupe_key for r in rows] == [f"still:{clock.now().isoformat()}"]
+    url = f"{BASE}/t/{b.token}"
+    assert rows[0].text == f"Are you still coming to City Clinic? Tap to confirm: {url}"
+    assert rows[0].text.endswith(f"/t/{b.token}")
+    iso = clock.now().isoformat()
+    timeouts = [c for c in sched.calls if c[0] == "still_coming_timeout"]
+    assert timeouts == [("still_coming_timeout", (str(b.id), iso), 300.0, f"still:{b.id}:{iso}")]
+    assert (await _fresh(session, Ticket, a.id)).still_coming_requested_at is None
+
+    view = await ticket_view(session, b.token, clock)
+    assert view.still_coming_pending is True
+
+    # Re-evaluating while pending: no new notification, no state change.
+    clock.advance(60)
+    sched2 = RecordingScheduler()
+    assert await evaluate_queue(session, b.queue_id, clock, sched2, BASE) is False
+    assert len(await _rows(session, b.id, "still_coming")) == 1
