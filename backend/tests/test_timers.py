@@ -118,3 +118,20 @@ async def test_process_queue_enqueues_pending_deliveries(
     ids = {c[3] for c in sched.calls if c[0] == "deliver"}
     assert ids == {f"deliver:{rows[0].id}", f"deliver:{rows[1].id}"}
     assert all(c[3] == f"deliver:{c[1][0]}" for c in sched.calls)
+
+
+async def test_deliver_job_sends(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    biz: Business,
+    svc_a: Service,
+    clock: FixedClock,
+) -> None:
+    rows = await _make_ticket_with_rows(session, biz, svc_a, clock, 1)
+    await deliver(
+        _ctx(sessionmaker, clock, RecordingScheduler(), ConsoleSmsProvider()), str(rows[0].id)
+    )
+    async with sessionmaker() as s:
+        n = await s.get(Notification, rows[0].id)
+    assert n is not None
+    assert n.status == NotificationStatus.SENT
