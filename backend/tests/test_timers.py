@@ -135,3 +135,48 @@ async def test_deliver_job_sends(
         n = await s.get(Notification, rows[0].id)
     assert n is not None
     assert n.status == NotificationStatus.SENT
+
+
+async def test_tick_active_only_busy_queues(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    biz: Business,
+    svc_a: Service,
+    clock: FixedClock,
+) -> None:
+    t = await join_queue(session, biz, svc_a.id, "Ann", None, clock)
+    await session.commit()
+    busy = t.queue_id
+    # yesterday's queue with a waiting ticket
+    yq = Queue(
+        business_id=biz.id,
+        date=local_date(biz.timezone, clock.now()) - timedelta(days=1),
+        is_open=True,
+        created_at=clock.now(),
+    )
+    session.add(yq)
+    await session.flush()
+    session.add(
+        Ticket(
+            queue_id=yq.id,
+            service_id=svc_a.id,
+            number=1,
+            display_code="A-001",
+            token="y" * 22,
+            customer_name="Old",
+            status="waiting",
+            position_key=1.0,
+            joined_at=clock.now(),
+        )
+    )
+    await session.commit()
+    # empty today queue for another business
+    other = Business(slug="o2", name="O2", timezone="UTC", opening_hours={}, settings={})
+    session.add(other)
+    await session.flush()
+    await get_or_create_today_queue(session, other, clock)
+    await session.commit()
+
+    sched = RecordingScheduler()
+    await tick_active(_ctx(sessionmaker, clock, sched, ConsoleSmsProvider()))
+    assert [c[:2] for c in sched.calls] == [("process_queue", (str(busy),))]
