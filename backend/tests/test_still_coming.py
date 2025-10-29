@@ -307,3 +307,36 @@ async def test_confirm_after_timeout_keeps_new_place(
     assert t.still_coming_misses == 1
     assert t.last_seen_at == clock.now()
     assert await _order(session, a.queue_id) == ["B", "C", "D", "A", "E"]
+
+
+async def test_call_clears_pending_check_so_skip_cannot_fire_stale_miss(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    city: Business,
+    clock: FixedClock,
+) -> None:
+    svc = await _service(session, city)
+    counter = await _counter(session, city, svc)
+    a = await join_queue(session, city, svc.id, "A", None, clock)
+    await session.commit()
+    clock.advance(31 * 60)
+    sched = RecordingScheduler()
+    iso = await _ask(session, clock, a, sched)
+
+    clock.advance(30)
+    called = await call_next(session, counter, "user:x", clock)
+    assert called is not None and called.id == a.id
+    assert called.still_coming_requested_at is None
+    clock.advance(30)
+    await skip(session, counter, "user:x", clock)
+    await session.commit()
+
+    clock.advance(240)
+    pub = FakePublisher()
+    await still_coming_timeout(_ctx(sessionmaker, clock, sched, pub), str(a.id), iso)
+    t = await _fresh(session, Ticket, a.id)
+    assert t.status == TicketStatus.WAITING
+    assert t.still_coming_misses == 0
+    assert t.still_coming_requested_at is None
+    assert pub.calls == []
+    assert await _rows(session, a.id, "moved_back") == []
