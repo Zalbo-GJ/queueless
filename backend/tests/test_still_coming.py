@@ -176,3 +176,39 @@ async def test_first_miss_moves_back_three(
     await still_coming_timeout(_ctx(sessionmaker, clock, sched, pub), str(a.id), iso)
     assert (await _fresh(session, Ticket, a.id)).still_coming_misses == 1
     assert pub.calls == [(a.queue_id, "moved_back")]
+
+
+async def test_second_miss_is_no_show(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    city: Business,
+    clock: FixedClock,
+) -> None:
+    _, (a,) = await _line(session, city, clock, ["A"])
+    a.still_coming_misses = 1
+    await session.commit()
+    clock.advance(31 * 60)
+    sched = RecordingScheduler()
+    iso = await _ask(session, clock, a, sched)
+    assert [r.dedupe_key for r in await _rows(session, a.id, "still_coming")] == [f"still:{iso}"]
+
+    clock.advance(300)
+    pub = FakePublisher()
+    await still_coming_timeout(_ctx(sessionmaker, clock, sched, pub), str(a.id), iso)
+
+    t = await _fresh(session, Ticket, a.id)
+    assert t.status == TicketStatus.NO_SHOW
+    assert t.finished_at == clock.now()
+    assert t.still_coming_misses == 2
+    rows = await _rows(session, a.id, "no_show")
+    assert {r.text for r in rows} == {"You were removed from the queue as a no-show."}
+    assert {r.dedupe_key for r in rows} == {"no_show"}
+    ev = (
+        await session.execute(
+            select(QueueEvent.actor).where(
+                QueueEvent.ticket_id == a.id, QueueEvent.type == "no_show"
+            )
+        )
+    ).scalar_one()
+    assert ev == "system"
+    assert pub.calls == [(a.queue_id, "no_show")]
