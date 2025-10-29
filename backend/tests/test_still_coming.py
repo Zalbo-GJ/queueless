@@ -340,3 +340,32 @@ async def test_call_clears_pending_check_so_skip_cannot_fire_stale_miss(
     assert t.still_coming_requested_at is None
     assert pub.calls == []
     assert await _rows(session, a.id, "moved_back") == []
+
+
+async def test_viewing_ticket_after_ask_counts_as_reply(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    city: Business,
+    clock: FixedClock,
+    fake_publisher: FakePublisher,
+) -> None:
+    _, (a, _b) = await _line(session, city, clock, ["A", "B"])
+    clock.advance(31 * 60)
+    sched = RecordingScheduler()
+    iso = await _ask(session, clock, a, sched)
+
+    clock.advance(20)  # customer taps the link: the ticket page loads
+    r = await client.get(f"/api/public/tickets/{a.token}")
+    assert r.status_code == 200, r.text
+
+    clock.advance(280)
+    pub = FakePublisher()
+    await still_coming_timeout(_ctx(sessionmaker, clock, sched, pub), str(a.id), iso)
+    t = await _fresh(session, Ticket, a.id)
+    assert t.status == TicketStatus.WAITING
+    assert t.still_coming_misses == 0
+    assert t.still_coming_requested_at is None
+    assert await _order(session, a.queue_id) == ["A", "B"]
+    assert await _rows(session, a.id, "moved_back") == []
+    assert pub.calls == [(a.queue_id, "still_coming_confirmed")]
