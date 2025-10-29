@@ -277,3 +277,33 @@ async def test_reask_after_confirm_notifies_again(
     }
     timeouts = {c[3] for c in sched.calls if c[0] == "still_coming_timeout"}
     assert timeouts == {f"still:{a.id}:{iso1}", f"still:{a.id}:{iso2}"}
+
+
+async def test_confirm_after_timeout_keeps_new_place(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    city: Business,
+    clock: FixedClock,
+    fake_publisher: FakePublisher,
+) -> None:
+    _, tickets = await _line(session, city, clock, ["A", "B", "C", "D", "E"])
+    a = tickets[0]
+    clock.advance(31 * 60)
+    for t in tickets[1:]:
+        t.last_seen_at = clock.now()
+    await session.commit()
+    sched = RecordingScheduler()
+    iso = await _ask(session, clock, a, sched)
+    clock.advance(300)
+    await still_coming_timeout(_ctx(sessionmaker, clock, sched, FakePublisher()), str(a.id), iso)
+    key = (await _fresh(session, Ticket, a.id)).position_key
+
+    r = await client.post(f"/api/public/tickets/{a.token}/still-coming")
+    assert r.status_code == 200, r.text
+    t = await _fresh(session, Ticket, a.id)
+    assert t.status == TicketStatus.WAITING
+    assert t.position_key == key
+    assert t.still_coming_misses == 1
+    assert t.last_seen_at == clock.now()
+    assert await _order(session, a.queue_id) == ["B", "C", "D", "A", "E"]
