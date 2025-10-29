@@ -369,3 +369,31 @@ async def test_viewing_ticket_after_ask_counts_as_reply(
     assert await _order(session, a.queue_id) == ["A", "B"]
     assert await _rows(session, a.id, "moved_back") == []
     assert pub.calls == [(a.queue_id, "still_coming_confirmed")]
+
+
+async def test_miss_in_short_queue_reports_places_moved(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    city: Business,
+    clock: FixedClock,
+) -> None:
+    _, (a, b) = await _line(session, city, clock, ["A", "B"])
+    clock.advance(31 * 60)
+    b.last_seen_at = clock.now()
+    await session.commit()
+    sched = RecordingScheduler()
+    iso = await _ask(session, clock, a, sched)
+
+    clock.advance(300)
+    await still_coming_timeout(_ctx(sessionmaker, clock, sched, FakePublisher()), str(a.id), iso)
+    assert await _order(session, a.queue_id) == ["B", "A"]
+    rows = await _rows(session, a.id, "moved_back")
+    assert {r.text for r in rows} == {"We didn't hear from you, so we moved you back 1 place."}
+    ev = (
+        await session.execute(
+            select(QueueEvent.payload).where(
+                QueueEvent.ticket_id == a.id, QueueEvent.type == "moved_back"
+            )
+        )
+    ).scalar_one()
+    assert ev == {"places": 1}
