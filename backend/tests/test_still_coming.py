@@ -415,3 +415,31 @@ async def test_move_back_is_relative_and_returns_places_moved(
     assert await move_back(session, last, 3, "system", clock) == 0
     await session.commit()
     assert await _order(session, b.queue_id) == ["A", "C", "D", "B", "F", "E"]
+
+
+async def test_confirm_unknown_and_non_waiting(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    city: Business,
+    clock: FixedClock,
+    fake_publisher: FakePublisher,
+) -> None:
+    _, (a,) = await _line(session, city, clock, ["A"])
+    r = await client.post("/api/public/tickets/nope/still-coming")
+    assert r.status_code == 404
+    a.status = TicketStatus.CANCELLED
+    await session.commit()
+    r = await client.post(f"/api/public/tickets/{a.token}/still-coming")
+    assert r.status_code == 409
+    assert r.json()["detail"] == "invalid_transition"
+    assert fake_publisher.calls == []
+
+
+# ---- ticket socket heartbeat ----
+
+
+@pytest.fixture
+def worker(
+    postgres_url: str, redis_url: str, app: FastAPI, clock: FixedClock
+) -> Iterator[TestClient]:
+    yield from _make_worker(postgres_url, redis_url, clock)
