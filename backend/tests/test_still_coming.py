@@ -245,3 +245,35 @@ async def test_confirm_cancels_pending_check(
     assert t.status == TicketStatus.WAITING
     assert pub.calls == []
     assert await _rows(session, a.id, "moved_back") == []
+
+
+async def test_reask_after_confirm_notifies_again(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    city: Business,
+    clock: FixedClock,
+    fake_publisher: FakePublisher,
+) -> None:
+    svc = await _service(session, city)
+    await _counter(session, city, svc)
+    a = await join_queue(session, city, svc.id, "A", "+15550001", clock)
+    await session.commit()
+    clock.advance(31 * 60)
+    sched = RecordingScheduler()
+    iso1 = await _ask(session, clock, a, sched)
+    r = await client.post(f"/api/public/tickets/{a.token}/still-coming")
+    assert r.status_code == 200, r.text
+
+    clock.advance(31 * 60)  # quiet again past still_coming_unseen_s
+    iso2 = await _ask(session, clock, a, sched)
+    assert iso2 != iso1
+    rows = await _rows(session, a.id, "still_coming")
+    by_key: dict[str, list[str]] = {}
+    for row in rows:
+        by_key.setdefault(row.dedupe_key, []).append(row.channel.value)
+    assert {k: sorted(v) for k, v in by_key.items()} == {
+        f"still:{iso1}": ["in_app", "sms"],
+        f"still:{iso2}": ["in_app", "sms"],
+    }
+    timeouts = {c[3] for c in sched.calls if c[0] == "still_coming_timeout"}
+    assert timeouts == {f"still:{a.id}:{iso1}", f"still:{a.id}:{iso2}"}
