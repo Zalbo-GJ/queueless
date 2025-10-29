@@ -443,3 +443,45 @@ def worker(
     postgres_url: str, redis_url: str, app: FastAPI, clock: FixedClock
 ) -> Iterator[TestClient]:
     yield from _make_worker(postgres_url, redis_url, clock)
+
+
+def test_socket_heartbeat_marks_seen(
+    worker: TestClient,
+    seeded_biz: Seeded,
+    clock: FixedClock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(realtime_routes, "SEEN_HEARTBEAT_S", 0.05)
+    r = worker.post(
+        f"/api/public/businesses/{seeded_biz.slug}/tickets",
+        json={"service_id": str(seeded_biz.svc_a), "customer_name": "Ann"},
+    )
+    assert r.status_code == 201, r.text
+    token = r.json()["token"]
+    sm: async_sessionmaker[AsyncSession] = worker.app.state.sessionmaker  # type: ignore[attr-defined]
+
+    async def query() -> datetime | None:
+        async with sm() as s:
+            seen: datetime | None = await s.scalar(
+                select(Ticket.last_seen_at).where(Ticket.token == token)
+            )
+            return seen
+
+    def seen() -> datetime | None:
+        assert worker.portal is not None
+        return worker.portal.call(query)
+
+    assert seen() is None
+    clock.advance(120)
+    with worker.websocket_connect(f"/ws/tickets/{token}") as ws:
+        assert recv(ws)["event"] == "connected"
+        assert seen() == clock.now()
+        clock.advance(90)
+        deadline = time.monotonic() + 5
+        while seen() != clock.now() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert seen() == clock.now()
+    # After the socket closes the heartbeat stops.
+    clock.advance(90)
+    time.sleep(0.3)
+    assert seen() == clock.now() - timedelta(seconds=90)
