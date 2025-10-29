@@ -212,3 +212,36 @@ async def test_second_miss_is_no_show(
     ).scalar_one()
     assert ev == "system"
     assert pub.calls == [(a.queue_id, "no_show")]
+
+
+async def test_confirm_cancels_pending_check(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    city: Business,
+    clock: FixedClock,
+    fake_publisher: FakePublisher,
+) -> None:
+    _, (a,) = await _line(session, city, clock, ["A"])
+    clock.advance(31 * 60)
+    sched = RecordingScheduler()
+    iso = await _ask(session, clock, a, sched)
+
+    clock.advance(60)
+    r = await client.post(f"/api/public/tickets/{a.token}/still-coming")
+    assert r.status_code == 200, r.text
+    assert r.json()["still_coming_pending"] is False
+    assert r.json()["status"] == "waiting"
+    assert fake_publisher.calls == [(a.queue_id, "still_coming_confirmed")]
+    t = await _fresh(session, Ticket, a.id)
+    assert t.last_seen_at == clock.now()
+    assert t.still_coming_requested_at is None
+
+    clock.advance(240)
+    pub = FakePublisher()
+    await still_coming_timeout(_ctx(sessionmaker, clock, sched, pub), str(a.id), iso)
+    t = await _fresh(session, Ticket, a.id)
+    assert t.still_coming_misses == 0
+    assert t.status == TicketStatus.WAITING
+    assert pub.calls == []
+    assert await _rows(session, a.id, "moved_back") == []
