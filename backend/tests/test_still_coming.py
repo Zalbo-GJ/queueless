@@ -136,3 +136,43 @@ async def test_not_asked_beyond_position(
         (await _fresh(session, Ticket, t.id)).still_coming_requested_at is not None for t in tickets
     ]
     assert asked == [True, True, False]  # positions 1, 2 (<= still_coming_position), 3
+
+
+async def test_first_miss_moves_back_three(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    city: Business,
+    clock: FixedClock,
+) -> None:
+    _, tickets = await _line(session, city, clock, ["A", "B", "C", "D", "E"])
+    a = tickets[0]
+    clock.advance(31 * 60)
+    for t in tickets[1:]:
+        t.last_seen_at = clock.now()
+    await session.commit()
+    sched = RecordingScheduler()
+    iso = await _ask(session, clock, a, sched)
+
+    clock.advance(300)
+    pub = FakePublisher()
+    await still_coming_timeout(_ctx(sessionmaker, clock, sched, pub), str(a.id), iso)
+
+    assert await _order(session, a.queue_id) == ["B", "C", "D", "A", "E"]
+    t = await _fresh(session, Ticket, a.id)
+    assert t.status == TicketStatus.WAITING
+    assert t.still_coming_misses == 1
+    assert t.still_coming_requested_at is None
+    assert t.skip_count == 0
+    rows = await _rows(session, a.id, "moved_back")
+    assert {r.text for r in rows} == {MOVED_BACK}
+    assert {r.dedupe_key for r in rows} == {"moved_back:1"}
+    assert pub.calls == [(a.queue_id, "moved_back")]
+    events = list(
+        await session.scalars(select(QueueEvent.type).where(QueueEvent.ticket_id == a.id))
+    )
+    assert "moved_back" in events
+
+    # Running the same job again is a no-op (request already cleared).
+    await still_coming_timeout(_ctx(sessionmaker, clock, sched, pub), str(a.id), iso)
+    assert (await _fresh(session, Ticket, a.id)).still_coming_misses == 1
+    assert pub.calls == [(a.queue_id, "moved_back")]
