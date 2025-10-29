@@ -397,3 +397,21 @@ async def test_miss_in_short_queue_reports_places_moved(
         )
     ).scalar_one()
     assert ev == {"places": 1}
+
+
+async def test_move_back_is_relative_and_returns_places_moved(
+    session: AsyncSession, city: Business, clock: FixedClock
+) -> None:
+    _, tickets = await _line(session, city, clock, ["A", "B", "C", "D", "E", "F"])
+    b = await _fresh(session, Ticket, tickets[1].id)
+    assert await move_back(session, b, 3, "system", clock) == 3
+    await session.commit()
+    assert await _order(session, b.queue_id) == ["A", "C", "D", "E", "B", "F"]
+    e = await _fresh(session, Ticket, tickets[4].id)
+    assert await move_back(session, e, 3, "system", clock) == 2
+    await session.commit()
+    assert await _order(session, b.queue_id) == ["A", "C", "D", "B", "F", "E"]
+    last = await _fresh(session, Ticket, tickets[4].id)
+    assert await move_back(session, last, 3, "system", clock) == 0
+    await session.commit()
+    assert await _order(session, b.queue_id) == ["A", "C", "D", "B", "F", "E"]
