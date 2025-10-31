@@ -43,3 +43,15 @@ async def test_join_notifies_joined(session: AsyncSession, biz: Business, clock:
         "You're in line for Haircut — ticket A-001. We'll tell you when to head over."
     )
     assert view.notifications[0].at == clock.now()
+
+
+async def test_call_next_notifies_your_turn(
+    session: AsyncSession, biz: Business, clock: FixedClock
+):
+    svc, counter = await _setup(session, biz)
+    t = await join_queue(session, biz, svc.id, "Ann", None, clock)
+    clock.advance(30)
+    await call_next(session, counter, ACTOR, clock)
+    await session.commit()
+    view = await ticket_view(session, t.token, clock)
+    assert view.notifications[0].text == "It's your turn — go to Counter 1."
