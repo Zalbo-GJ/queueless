@@ -55,3 +55,14 @@ async def test_call_next_notifies_your_turn(
     await session.commit()
     view = await ticket_view(session, t.token, clock)
     assert view.notifications[0].text == "It's your turn — go to Counter 1."
+
+
+async def test_notify_is_idempotent(session: AsyncSession, biz: Business, clock: FixedClock):
+    svc, _ = await _setup(session, biz)
+    t = await join_queue(session, biz, svc.id, "Ann", None, clock)
+    n1 = await notify(session, t, NotificationKind.ALMOST, "almost", "hi", clock.now())
+    n2 = await notify(session, t, NotificationKind.ALMOST, "almost", "hi", clock.now())
+    await session.commit()
+    assert (n1, n2) == (1, 0)
+    view = await ticket_view(session, t.token, clock)
+    assert [n.kind for n in view.notifications].count("almost") == 1
