@@ -66,3 +66,24 @@ async def test_notify_is_idempotent(session: AsyncSession, biz: Business, clock:
     assert (n1, n2) == (1, 0)
     view = await ticket_view(session, t.token, clock)
     assert [n.kind for n in view.notifications].count("almost") == 1
+
+
+async def test_recall_after_skip_notifies_again(
+    session: AsyncSession, biz: Business, clock: FixedClock
+):
+    svc, counter = await _setup(session, biz)
+    t = await join_queue(session, biz, svc.id, "Ann", None, clock)
+    await call_next(session, counter, ACTOR, clock)
+    clock.advance(30)
+    await skip(session, counter, ACTOR, clock)
+    clock.advance(30)
+    await call_next(session, counter, ACTOR, clock)
+    await session.commit()
+    rows = list(
+        await session.scalars(
+            select(Notification).where(
+                Notification.ticket_id == t.id, Notification.kind == NotificationKind.YOUR_TURN
+            )
+        )
+    )
+    assert len(rows) == 2
