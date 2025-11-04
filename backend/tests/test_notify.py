@@ -87,3 +87,28 @@ async def test_recall_after_skip_notifies_again(
         )
     )
     assert len(rows) == 2
+
+
+async def test_recall_renotifies_without_restarting_grace(
+    session: AsyncSession, biz: Business, clock: FixedClock
+):
+    svc, counter = await _setup(session, biz)
+    t = await join_queue(session, biz, svc.id, "Ann", None, clock)
+    await call_next(session, counter, ACTOR, clock)
+    called_at = t.called_at
+    clock.advance(60)
+    await recall(session, counter, ACTOR, clock)
+    await session.commit()
+    assert t.called_at == called_at
+    rows = list(
+        await session.scalars(
+            select(Notification).where(
+                Notification.ticket_id == t.id, Notification.kind == NotificationKind.YOUR_TURN
+            )
+        )
+    )
+    assert {r.dedupe_key for r in rows} == {
+        f"turn:{called_at.isoformat()}",
+        f"recall:{clock.now().isoformat()}",
+    }
+    assert {r.text for r in rows} == {"It's your turn — go to Counter 1."}
