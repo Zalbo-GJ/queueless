@@ -112,3 +112,37 @@ async def test_recall_renotifies_without_restarting_grace(
         f"recall:{clock.now().isoformat()}",
     }
     assert {r.text for r in rows} == {"It's your turn — go to Counter 1."}
+
+
+async def test_channels_follow_contact_details(
+    session: AsyncSession, biz: Business, clock: FixedClock
+):
+    svc, _ = await _setup(session, biz)
+    plain = await join_queue(session, biz, svc.id, "Ann", None, clock)
+    rich = await join_queue(session, biz, svc.id, "Bob", "+15550001", clock)
+    session.add(PushSubscription(ticket_id=rich.id, endpoint="https://e/1", p256dh="p", auth="a"))
+    await session.flush()
+    await notify(session, rich, NotificationKind.ALMOST, "almost", "hi", clock.now())
+    await notify(session, plain, NotificationKind.ALMOST, "almost", "hi", clock.now())
+    await session.commit()
+
+    async def rows(tid):
+        return list(
+            await session.scalars(
+                select(Notification).where(
+                    Notification.ticket_id == tid, Notification.dedupe_key == "almost"
+                )
+            )
+        )
+
+    assert {r.channel for r in await rows(plain.id)} == {NotificationChannel.IN_APP}
+    rich_rows = {r.channel: r for r in await rows(rich.id)}
+    assert set(rich_rows) == {
+        NotificationChannel.IN_APP,
+        NotificationChannel.PUSH,
+        NotificationChannel.SMS,
+    }
+    assert rich_rows[NotificationChannel.IN_APP].status == NotificationStatus.SENT
+    assert rich_rows[NotificationChannel.IN_APP].sent_at == clock.now()
+    assert rich_rows[NotificationChannel.PUSH].status == NotificationStatus.PENDING
+    assert rich_rows[NotificationChannel.SMS].status == NotificationStatus.PENDING
