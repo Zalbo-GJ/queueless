@@ -1,0 +1,79 @@
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+from pywebpush import WebPushException  # type: ignore[import-untyped]
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.clock import FixedClock
+from app.models import (
+    Business,
+    Notification,
+    NotificationChannel,
+    NotificationKind,
+    NotificationStatus,
+    PushSubscription,
+    Service,
+    Ticket,
+)
+from app.notifications import channels
+from app.notifications.channels import ConsoleSmsProvider, PushGone, WebPushSender
+from app.notifications.deliver import deliver_notification
+from app.notifications.notify import notify
+from app.queueing.operations import join_queue
+
+BASE = "http://app.test"
+
+
+class FakePush:
+    def __init__(self, exc: Exception | None = None) -> None:
+        self.exc = exc
+        self.sent: list[tuple[str, str, str, str]] = []
+
+    async def send(self, sub: PushSubscription, title: str, body: str, url: str) -> None:
+        if self.exc:
+            raise self.exc
+        self.sent.append((sub.endpoint, title, body, url))
+
+
+class FailingSms:
+    async def send(self, to: str, text: str) -> None:
+        raise RuntimeError("down")
+
+
+async def _setup(
+    session: AsyncSession, biz: Business, svc: Service, clock: FixedClock, phone: str | None
+) -> tuple[Ticket, list[Notification]]:
+    t = await join_queue(session, biz, svc.id, "Ann", phone, clock)
+    session.add(PushSubscription(ticket_id=t.id, endpoint="https://p/1", p256dh="k", auth="a"))
+    await session.flush()
+    await notify(session, t, NotificationKind.ALMOST, "almost", "Get ready", clock.now())
+    await session.commit()
+    rows = list(
+        await session.scalars(
+            select(Notification).where(
+                Notification.dedupe_key == "almost", Notification.channel != "in_app"
+            )
+        )
+    )
+    return t, rows
+
+
+def _by(rows: list[Notification], ch: NotificationChannel) -> Notification:
+    return next(r for r in rows if r.channel == ch)
+
+
+async def test_sms_row_is_sent(
+    session: AsyncSession, biz: Business, svc_a: Service, clock: FixedClock
+):
+    _, rows = await _setup(session, biz, svc_a, clock, "+1555")
+    sms = ConsoleSmsProvider()
+    row = _by(rows, NotificationChannel.SMS)
+    await deliver_notification(session, row.id, sms, None, clock.now(), BASE)
+    await session.commit()
+    await session.refresh(row)
+    assert sms.sent == [("+1555", "Get ready")]
+    assert row.status == NotificationStatus.SENT
+    assert row.sent_at == clock.now()
