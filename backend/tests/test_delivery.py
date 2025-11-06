@@ -88,3 +88,20 @@ async def test_push_row_is_sent_with_title_and_url(
     await deliver_notification(session, row.id, ConsoleSmsProvider(), push, clock.now(), BASE)
     assert push.sent == [("https://p/1", "Ops Biz", "Get ready", f"{BASE}/t/{t.token}")]
     assert row.status == NotificationStatus.SENT
+
+
+async def test_failed_sms_marks_failed_and_keeps_others(
+    session: AsyncSession, biz: Business, svc_a: Service, clock: FixedClock
+):
+    _, rows = await _setup(session, biz, svc_a, clock, "+1555")
+    push = FakePush()
+    sms_row = _by(rows, NotificationChannel.SMS)
+    push_row = _by(rows, NotificationChannel.PUSH)
+    await deliver_notification(session, sms_row.id, FailingSms(), push, clock.now(), BASE)
+    await deliver_notification(session, push_row.id, FailingSms(), push, clock.now(), BASE)
+    await session.commit()
+    await session.refresh(sms_row)
+    await session.refresh(push_row)
+    assert sms_row.status == NotificationStatus.FAILED
+    assert sms_row.error is not None and "down" in sms_row.error
+    assert push_row.status == NotificationStatus.SENT
