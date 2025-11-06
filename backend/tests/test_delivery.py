@@ -77,3 +77,14 @@ async def test_sms_row_is_sent(
     assert sms.sent == [("+1555", "Get ready")]
     assert row.status == NotificationStatus.SENT
     assert row.sent_at == clock.now()
+
+
+async def test_push_row_is_sent_with_title_and_url(
+    session: AsyncSession, biz: Business, svc_a: Service, clock: FixedClock
+):
+    t, rows = await _setup(session, biz, svc_a, clock, None)
+    push = FakePush()
+    row = _by(rows, NotificationChannel.PUSH)
+    await deliver_notification(session, row.id, ConsoleSmsProvider(), push, clock.now(), BASE)
+    assert push.sent == [("https://p/1", "Ops Biz", "Get ready", f"{BASE}/t/{t.token}")]
+    assert row.status == NotificationStatus.SENT
