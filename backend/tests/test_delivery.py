@@ -123,3 +123,14 @@ async def test_push_gone_deletes_subscription(
     )
     assert status == NotificationStatus.FAILED
     assert await session.scalar(select(func.count(PushSubscription.id))) == 0
+
+
+async def test_deliver_is_idempotent(
+    session: AsyncSession, biz: Business, svc_a: Service, clock: FixedClock
+):
+    _, rows = await _setup(session, biz, svc_a, clock, "+1555")
+    sms = ConsoleSmsProvider()
+    row = _by(rows, NotificationChannel.SMS)
+    await deliver_notification(session, row.id, sms, None, clock.now(), BASE)
+    await deliver_notification(session, row.id, sms, None, clock.now(), BASE)
+    assert len(sms.sent) == 1
