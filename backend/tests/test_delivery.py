@@ -144,3 +144,34 @@ async def test_push_disabled(
     await deliver_notification(session, row.id, ConsoleSmsProvider(), None, clock.now(), BASE)
     assert row.status == NotificationStatus.FAILED
     assert row.error == "push_disabled"
+
+
+async def test_subscribe_endpoint(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    biz: Business,
+    svc_a: Service,
+    clock: FixedClock,
+):
+    t = await join_queue(session, biz, svc_a.id, "Ann", None, clock)
+    await session.commit()
+
+    def body(n: int, auth: str = "a") -> dict[str, object]:
+        return {
+            "endpoint": f"https://fcm.googleapis.com/fcm/send/{n}",
+            "keys": {"p256dh": "k", "auth": auth},
+        }
+
+    url = f"/api/public/tickets/{t.token}/push-subscriptions"
+    r = await client.post(url, json=body(1))
+    assert r.status_code == 201 and r.json() == {"ok": True}
+    assert (await client.post(url, json=body(1, "new"))).status_code == 201
+    subs = list(await session.scalars(select(PushSubscription)))
+    assert len(subs) == 1 and subs[0].auth == "new"
+    for n in range(2, 6):
+        assert (await client.post(url, json=body(n))).status_code == 201
+    r = await client.post(url, json=body(6))
+    assert r.status_code == 409 and r.json() == {"detail": "too_many_subscriptions"}
+    assert (await client.post(url, json=body(2))).status_code == 201
+    r = await client.post("/api/public/tickets/nope/push-subscriptions", json=body(1))
+    assert r.status_code == 404
