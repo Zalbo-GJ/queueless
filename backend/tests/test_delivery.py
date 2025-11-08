@@ -134,3 +134,13 @@ async def test_deliver_is_idempotent(
     await deliver_notification(session, row.id, sms, None, clock.now(), BASE)
     await deliver_notification(session, row.id, sms, None, clock.now(), BASE)
     assert len(sms.sent) == 1
+
+
+async def test_push_disabled(
+    session: AsyncSession, biz: Business, svc_a: Service, clock: FixedClock
+):
+    _, rows = await _setup(session, biz, svc_a, clock, None)
+    row = _by(rows, NotificationChannel.PUSH)
+    await deliver_notification(session, row.id, ConsoleSmsProvider(), None, clock.now(), BASE)
+    assert row.status == NotificationStatus.FAILED
+    assert row.error == "push_disabled"
