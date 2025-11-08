@@ -105,3 +105,21 @@ async def test_failed_sms_marks_failed_and_keeps_others(
     assert sms_row.status == NotificationStatus.FAILED
     assert sms_row.error is not None and "down" in sms_row.error
     assert push_row.status == NotificationStatus.SENT
+
+
+async def test_push_gone_deletes_subscription(
+    session: AsyncSession, biz: Business, svc_a: Service, clock: FixedClock
+):
+    _, rows = await _setup(session, biz, svc_a, clock, None)
+    row = _by(rows, NotificationChannel.PUSH)
+    await deliver_notification(
+        session, row.id, ConsoleSmsProvider(), FakePush(PushGone()), clock.now(), BASE
+    )
+    await session.commit()
+    status = await session.scalar(
+        select(Notification.status)
+        .where(Notification.id == row.id)
+        .execution_options(populate_existing=True)
+    )
+    assert status == NotificationStatus.FAILED
+    assert await session.scalar(select(func.count(PushSubscription.id))) == 0
