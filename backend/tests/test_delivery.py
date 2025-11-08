@@ -175,3 +175,8 @@ async def test_subscribe_endpoint(
     assert (await client.post(url, json=body(2))).status_code == 201
     r = await client.post("/api/public/tickets/nope/push-subscriptions", json=body(1))
     assert r.status_code == 404
+
+
+async def test_push_key_null_when_unconfigured(client: httpx.AsyncClient):
+    r = await client.get("/api/public/push/key")
+    assert r.status_code == 200 and r.json() == {"public_key": None}
