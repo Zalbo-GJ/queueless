@@ -180,3 +180,45 @@ async def test_subscribe_endpoint(
 async def test_push_key_null_when_unconfigured(client: httpx.AsyncClient):
     r = await client.get("/api/public/push/key")
     assert r.status_code == 200 and r.json() == {"public_key": None}
+
+
+async def test_subscribe_rejects_non_push_service_endpoints(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    biz: Business,
+    svc_a: Service,
+    clock: FixedClock,
+):
+    t = await join_queue(session, biz, svc_a.id, "Ann", None, clock)
+    await session.commit()
+    url = f"/api/public/tickets/{t.token}/push-subscriptions"
+    keys = {"p256dh": "k", "auth": "a"}
+    bad = [
+        "http://fcm.googleapis.com/fcm/send/abc",
+        "https://localhost/hook",
+        "https://169.254.169.254/latest/meta-data",
+        "https://redis:6379/x",
+        "https://evilfcm.googleapis.com.attacker.com/x",
+        "https://fcm.googleapis.com.attacker.com/x",
+        "https://evilfcm.googleapis.com/x",
+        "https://fcm.googleapis.com:8443/x",
+        "https://user@fcm.googleapis.com/x",
+        "not a url",
+    ]
+    for endpoint in bad:
+        r = await client.post(url, json={"endpoint": endpoint, "keys": keys})
+        assert r.status_code == 422, endpoint
+    good = [
+        "https://fcm.googleapis.com/fcm/send/abc",
+        "https://updates.push.services.mozilla.com/wpush/v2/abc",
+        "https://wns2-par02p.notify.windows.com/w/?token=abc",
+        "https://web.push.apple.com/abc",
+    ]
+    for endpoint in good:
+        r = await client.post(url, json={"endpoint": endpoint, "keys": keys})
+        assert r.status_code == 201, (endpoint, r.text)
+    assert await session.scalar(select(func.count(PushSubscription.id))) == len(good)
+
+
+def _sub() -> PushSubscription:
+    return PushSubscription(endpoint="https://fcm.googleapis.com/fcm/send/x", p256dh="k", auth="a")
