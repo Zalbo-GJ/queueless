@@ -236,3 +236,13 @@ async def test_web_push_sender_passes_timeout_and_ttl(monkeypatch: pytest.Monkey
     assert calls[0]["timeout"] == 10
     assert calls[0]["ttl"] == 600
     assert calls[0]["subscription_info"]["endpoint"] == "https://fcm.googleapis.com/fcm/send/x"
+
+
+@pytest.mark.parametrize("status", [404, 410])
+async def test_web_push_sender_gone(monkeypatch: pytest.MonkeyPatch, status: int):
+    def fake_webpush(**kwargs: Any) -> None:
+        raise WebPushException("gone", response=SimpleNamespace(status_code=status))
+
+    monkeypatch.setattr(channels, "webpush", fake_webpush)
+    with pytest.raises(PushGone):
+        await WebPushSender("priv", "mailto:ops@example.com").send(_sub(), "T", "B", "http://u")
