@@ -222,3 +222,17 @@ async def test_subscribe_rejects_non_push_service_endpoints(
 
 def _sub() -> PushSubscription:
     return PushSubscription(endpoint="https://fcm.googleapis.com/fcm/send/x", p256dh="k", auth="a")
+
+
+async def test_web_push_sender_passes_timeout_and_ttl(monkeypatch: pytest.MonkeyPatch):
+    calls: list[dict[str, Any]] = []
+
+    def fake_webpush(**kwargs: Any) -> None:
+        calls.append(kwargs)
+
+    monkeypatch.setattr(channels, "webpush", fake_webpush)
+    await WebPushSender("priv", "mailto:ops@example.com").send(_sub(), "T", "B", "http://u")
+    assert len(calls) == 1
+    assert calls[0]["timeout"] == 10
+    assert calls[0]["ttl"] == 600
+    assert calls[0]["subscription_info"]["endpoint"] == "https://fcm.googleapis.com/fcm/send/x"
