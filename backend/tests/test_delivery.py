@@ -246,3 +246,12 @@ async def test_web_push_sender_gone(monkeypatch: pytest.MonkeyPatch, status: int
     monkeypatch.setattr(channels, "webpush", fake_webpush)
     with pytest.raises(PushGone):
         await WebPushSender("priv", "mailto:ops@example.com").send(_sub(), "T", "B", "http://u")
+
+
+async def test_web_push_sender_other_error_reraises(monkeypatch: pytest.MonkeyPatch):
+    def fake_webpush(**kwargs: Any) -> None:
+        raise WebPushException("boom", response=SimpleNamespace(status_code=500))
+
+    monkeypatch.setattr(channels, "webpush", fake_webpush)
+    with pytest.raises(WebPushException):
+        await WebPushSender("priv", "mailto:ops@example.com").send(_sub(), "T", "B", "http://u")
