@@ -309,3 +309,30 @@ async def test_slow_older_render_never_overwrites_newer_snapshot() -> None:
     await _drain(hub)
     assert sock.sent[-1]["data"] == {"version": 2}
     assert sock.sent[-1]["event"] == "called"
+
+
+async def test_bursts_coalesce_into_one_rerender() -> None:
+    hub = _offline_hub()
+    qid, db, sock = uuid.uuid4(), _Db(), _GoodSocket()
+    hub.register(qid, sock, db.render)  # type: ignore[arg-type]
+    hub._dispatch(qid, "joined")
+    await asyncio.sleep(0.05)
+    db.version = 2
+    for _ in range(5):
+        hub._dispatch(qid, "joined")
+    await _drain(hub)
+    assert [m["data"]["version"] for m in sock.sent] == [1, 2]
+
+
+class _ConcurrencyCheckingSocket(_GoodSocket):
+    def __init__(self) -> None:
+        super().__init__()
+        self.in_flight = 0
+        self.max_in_flight = 0
+
+    async def send_json(self, data: Any) -> None:
+        self.in_flight += 1
+        self.max_in_flight = max(self.max_in_flight, self.in_flight)
+        await asyncio.sleep(0.02)
+        self.sent.append(data)
+        self.in_flight -= 1
