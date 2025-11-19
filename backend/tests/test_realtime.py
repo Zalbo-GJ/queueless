@@ -203,3 +203,45 @@ async def _wait_for(pred: Callable[[], bool], timeout: float = 3.0) -> None:
     async with asyncio.timeout(timeout):
         while not pred():
             await asyncio.sleep(0.02)
+
+
+async def test_hung_socket_does_not_block_other_sockets(redis_url: str) -> None:
+    hub = QueueHub(None, redis_url, lambda: None, 30.0, send_timeout=0.3)  # type: ignore[arg-type]
+    await hub.start()
+    try:
+        q1, q2 = uuid.uuid4(), uuid.uuid4()
+        hung, same_q, other_q = _HangingSocket(), _GoodSocket(), _GoodSocket()
+
+        async def render() -> dict[str, Any]:
+            return {"x": 1}
+
+        hub.register(q1, hung, render)  # type: ignore[arg-type]
+        hub.register(q1, same_q, render)  # type: ignore[arg-type]
+        hub.register(q2, other_q, render)  # type: ignore[arg-type]
+        await hub.publisher.queue_changed(q1, "called")
+        await hub.publisher.queue_changed(q2, "called")
+        await _wait_for(lambda: bool(same_q.sent) and bool(other_q.sent))
+        await _wait_for(lambda: hub.connection_count(q1) == 1)
+        assert hung.closed
+    finally:
+        await hub.stop()
+
+
+class _FlakyHub(QueueHub):
+    """First subscription's stream raises; later ones are real."""
+
+    calls = 0
+
+    async def _subscribe(self) -> Any:
+        _FlakyHub.calls += 1
+        if _FlakyHub.calls == 1:
+
+            class Boom:
+                def listen(self) -> Any:
+                    raise ConnectionError("redis went away")
+
+                async def aclose(self) -> None:
+                    return None
+
+            return Boom()
+        return await super()._subscribe()
