@@ -80,3 +80,36 @@ async def ticket_socket(ws: WebSocket, token: str) -> None:
         heartbeat.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await heartbeat
+
+
+@router.websocket("/ws/console")
+async def console_socket(ws: WebSocket) -> None:
+    hub: QueueHub = ws.app.state.hub
+    await ws.accept()
+    try:
+        async with hub.sessionmaker() as session:
+            user = await authenticate(ws, session)
+            m = await active_membership(session, user)
+            business_id = m.business_id
+            biz = await session.get(Business, business_id)
+            assert biz is not None
+            clock = business_clock(hub.clock_provider(), biz)
+            queue = await get_or_create_today_queue(session, biz, clock)
+            queue_id = queue.id
+            await session.commit()
+    except HTTPException:
+        await ws.close(code=4401)
+        return
+
+    async def render() -> dict[str, object]:
+        async with hub.sessionmaker() as s:
+            # re-resolved per render: the sandbox's sim anchors can change while connected
+            biz = await s.get(Business, business_id)
+            if biz is None:
+                raise NotFound()
+            clock = business_clock(hub.clock_provider(), biz)
+            snap = await build_staff_snapshot(s, business_id, clock)
+            await s.commit()  # the queue row may have been created lazily
+            return snap.model_dump(mode="json")
+
+    await _serve(ws, hub, queue_id, render)
