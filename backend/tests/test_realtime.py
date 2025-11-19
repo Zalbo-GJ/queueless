@@ -1,0 +1,96 @@
+import asyncio
+import threading
+import uuid
+from collections.abc import Callable, Iterator
+from typing import Any
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from starlette.testclient import TestClient, WebSocketTestSession
+from starlette.websockets import WebSocketDisconnect
+
+from app.clock import FixedClock, get_clock
+from app.config import Settings
+from app.main import create_app
+from app.realtime.hub import QueueHub
+from tests.conftest import TEST_JWT_SECRET, Seeded
+
+TIMEOUT = 5.0
+
+
+def _make_worker(
+    postgres_url: str, redis_url: str, clock: FixedClock, **extra: Any
+) -> Iterator[TestClient]:
+    settings = Settings(
+        database_url=postgres_url, redis_url=redis_url, jwt_secret=TEST_JWT_SECRET, **extra
+    )
+    application = create_app(settings)
+    application.dependency_overrides[get_clock] = lambda: clock
+    with TestClient(application) as c:
+        yield c
+
+
+@pytest.fixture
+def worker_a(
+    postgres_url: str, redis_url: str, app: FastAPI, clock: FixedClock
+) -> Iterator[TestClient]:
+    yield from _make_worker(postgres_url, redis_url, clock)
+
+
+@pytest.fixture
+def worker_b(
+    postgres_url: str, redis_url: str, app: FastAPI, clock: FixedClock
+) -> Iterator[TestClient]:
+    yield from _make_worker(postgres_url, redis_url, clock)
+
+
+@pytest.fixture
+def ticking_worker(
+    postgres_url: str, redis_url: str, app: FastAPI, clock: FixedClock
+) -> Iterator[TestClient]:
+    yield from _make_worker(postgres_url, redis_url, clock, ws_tick_seconds=0.2)
+
+
+def recv(ws: WebSocketTestSession, timeout: float = TIMEOUT) -> dict[str, Any]:
+    """receive_json with a timeout so a missing message fails instead of hanging."""
+    box: dict[str, Any] = {}
+
+    def run() -> None:
+        try:
+            box["msg"] = ws.receive_json()
+        except BaseException as exc:  # noqa: BLE001
+            box["err"] = exc
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(timeout)
+    if t.is_alive():
+        pytest.fail(f"no websocket message within {timeout}s")
+    if "err" in box:
+        raise box["err"]
+    msg: dict[str, Any] = box["msg"]
+    return msg
+
+
+@pytest.fixture
+def staff_cookie(staff_client: httpx.AsyncClient) -> dict[str, str]:
+    return {"ql_session": staff_client.cookies["ql_session"]}
+
+
+@pytest.fixture
+def ticket_token(worker_a: TestClient, seeded_biz: Seeded) -> str:
+    r = worker_a.post(
+        f"/api/public/businesses/{seeded_biz.slug}/tickets",
+        json={"service_id": str(seeded_biz.svc_a), "customer_name": "Ann"},
+    )
+    assert r.status_code == 201, r.text
+    token: str = r.json()["token"]
+    return token
+
+
+def test_ticket_socket_gets_snapshot_on_connect(worker_a: TestClient, ticket_token: str) -> None:
+    with worker_a.websocket_connect(f"/ws/tickets/{ticket_token}") as ws:
+        msg = recv(ws)
+        assert msg["type"] == "snapshot" and msg["event"] == "connected"
+        assert msg["data"]["status"] == "waiting"
