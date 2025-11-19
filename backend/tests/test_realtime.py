@@ -142,3 +142,32 @@ def test_unknown_ticket_socket_closes_4404(worker_a: TestClient) -> None:
     ):
         recv(ws)
     assert e.value.code == 4404
+
+
+def test_tick_resends_snapshot(ticking_worker: TestClient, ticket_token_ticking: str) -> None:
+    with ticking_worker.websocket_connect(f"/ws/tickets/{ticket_token_ticking}") as ws:
+        assert recv(ws)["event"] == "connected"
+        assert recv(ws)["event"] == "tick"
+
+
+@pytest.fixture
+def ticket_token_ticking(ticking_worker: TestClient, seeded_biz: Seeded) -> str:
+    r = ticking_worker.post(
+        f"/api/public/businesses/{seeded_biz.slug}/tickets",
+        json={"service_id": str(seeded_biz.svc_a), "customer_name": "Tick"},
+    )
+    token: str = r.json()["token"]
+    return token
+
+
+class _BadSocket:
+    async def send_json(self, data: Any) -> None:
+        raise RuntimeError("closed")
+
+
+class _GoodSocket:
+    def __init__(self) -> None:
+        self.sent: list[Any] = []
+
+    async def send_json(self, data: Any) -> None:
+        self.sent.append(data)
