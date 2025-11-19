@@ -245,3 +245,54 @@ class _FlakyHub(QueueHub):
 
             return Boom()
         return await super()._subscribe()
+
+
+async def test_subscriber_logs_and_resubscribes(
+    redis_url: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    _FlakyHub.calls = 0
+    hub = _FlakyHub(None, redis_url, lambda: None, 30.0, reconnect_delay=0.05)  # type: ignore[arg-type]
+    caplog.set_level("ERROR", logger="app.realtime.hub")
+    await hub.start()
+    try:
+        qid = uuid.uuid4()
+        sock = _GoodSocket()
+
+        async def render() -> dict[str, Any]:
+            return {"x": 1}
+
+        hub.register(qid, sock, render)  # type: ignore[arg-type]
+        await _wait_for(lambda: _FlakyHub.calls >= 2)
+        await asyncio.sleep(0.2)  # let the new psubscribe settle
+        await hub.publisher.queue_changed(qid, "called")
+        await _wait_for(lambda: any(m["event"] == "called" for m in sock.sent))
+        assert any("subscriber failed" in r.message for r in caplog.records)
+    finally:
+        await hub.stop()
+
+
+# ---- ordering / coalescing ----
+
+
+class _Db:
+    """Stands in for the DB: renders read `version`; the first render is slow."""
+
+    def __init__(self, slow_first: float = 0.3) -> None:
+        self.version = 1
+        self.renders = 0
+        self.slow_first = slow_first
+
+    async def render(self) -> dict[str, Any]:
+        self.renders += 1
+        seen = self.version
+        if self.renders == 1:
+            await asyncio.sleep(self.slow_first)
+        return {"version": seen}
+
+
+def _offline_hub(**kw: Any) -> QueueHub:
+    return QueueHub(None, "redis://unused", lambda: None, 30.0, **kw)  # type: ignore[arg-type]
+
+
+async def _drain(hub: QueueHub) -> None:
+    await _wait_for(lambda: not hub._dispatched)
