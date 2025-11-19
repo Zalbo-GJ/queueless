@@ -296,3 +296,16 @@ def _offline_hub(**kw: Any) -> QueueHub:
 
 async def _drain(hub: QueueHub) -> None:
     await _wait_for(lambda: not hub._dispatched)
+
+
+async def test_slow_older_render_never_overwrites_newer_snapshot() -> None:
+    hub = _offline_hub()
+    qid, db, sock = uuid.uuid4(), _Db(), _GoodSocket()
+    hub.register(qid, sock, db.render)  # type: ignore[arg-type]
+    hub._dispatch(qid, "joined")  # renders version 1, slowly
+    await asyncio.sleep(0.05)
+    db.version = 2
+    hub._dispatch(qid, "called")  # renders version 2, fast
+    await _drain(hub)
+    assert sock.sent[-1]["data"] == {"version": 2}
+    assert sock.sent[-1]["event"] == "called"
