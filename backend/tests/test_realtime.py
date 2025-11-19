@@ -133,3 +133,12 @@ def test_console_socket_rejects_anonymous(worker_a: TestClient) -> None:
     with worker_a.websocket_connect("/ws/console") as ws, pytest.raises(WebSocketDisconnect) as e:
         recv(ws)
     assert e.value.code == 4401
+
+
+def test_unknown_ticket_socket_closes_4404(worker_a: TestClient) -> None:
+    with (
+        worker_a.websocket_connect("/ws/tickets/nope") as ws,
+        pytest.raises(WebSocketDisconnect) as e,
+    ):
+        recv(ws)
+    assert e.value.code == 4404
