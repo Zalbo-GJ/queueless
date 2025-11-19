@@ -110,3 +110,20 @@ def test_change_on_worker_a_reaches_socket_on_worker_b(
         assert r.status_code == 200, r.text
         msg = recv(ws)
         assert msg["event"] == "called" and msg["data"]["status"] == "called"
+
+
+def test_console_socket_gets_snapshot_and_updates(
+    worker_a: TestClient,
+    worker_b: TestClient,
+    staff_cookie: dict[str, str],
+    ticket_token: str,
+    seeded_biz: Seeded,
+) -> None:
+    worker_a.cookies.set("ql_session", staff_cookie["ql_session"])
+    worker_b.cookies.set("ql_session", staff_cookie["ql_session"])
+    with worker_b.websocket_connect("/ws/console") as ws:
+        first = recv(ws)
+        assert first["event"] == "connected" and len(first["data"]["waiting"]) == 1
+        worker_a.post(f"/api/console/counters/{seeded_biz.counter_id}/call-next")
+        msg = recv(ws)
+        assert msg["event"] == "called" and msg["data"]["waiting"] == []
