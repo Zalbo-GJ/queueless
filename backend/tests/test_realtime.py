@@ -171,3 +171,35 @@ class _GoodSocket:
 
     async def send_json(self, data: Any) -> None:
         self.sent.append(data)
+
+
+async def test_failed_send_unregisters_socket() -> None:
+    hub = QueueHub(None, "redis://unused", lambda: None, 30.0)  # type: ignore[arg-type]
+    qid = uuid.uuid4()
+    bad, good = _BadSocket(), _GoodSocket()
+
+    async def render() -> dict[str, Any]:
+        return {"x": 1}
+
+    hub.register(qid, bad, render)  # type: ignore[arg-type]
+    hub.register(qid, good, render)  # type: ignore[arg-type]
+    await hub.broadcast(qid, "called")
+    assert good.sent == [{"type": "snapshot", "event": "called", "data": {"x": 1}}]
+    assert hub.connection_count(qid) == 1
+
+
+class _HangingSocket:
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def send_json(self, data: Any) -> None:
+        await asyncio.sleep(3600)
+
+    async def close(self, code: int = 1000) -> None:
+        self.closed = True
+
+
+async def _wait_for(pred: Callable[[], bool], timeout: float = 3.0) -> None:
+    async with asyncio.timeout(timeout):
+        while not pred():
+            await asyncio.sleep(0.02)
