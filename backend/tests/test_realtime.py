@@ -127,3 +127,9 @@ def test_console_socket_gets_snapshot_and_updates(
         worker_a.post(f"/api/console/counters/{seeded_biz.counter_id}/call-next")
         msg = recv(ws)
         assert msg["event"] == "called" and msg["data"]["waiting"] == []
+
+
+def test_console_socket_rejects_anonymous(worker_a: TestClient) -> None:
+    with worker_a.websocket_connect("/ws/console") as ws, pytest.raises(WebSocketDisconnect) as e:
+        recv(ws)
+    assert e.value.code == 4401
