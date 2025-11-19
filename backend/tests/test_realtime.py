@@ -94,3 +94,19 @@ def test_ticket_socket_gets_snapshot_on_connect(worker_a: TestClient, ticket_tok
         msg = recv(ws)
         assert msg["type"] == "snapshot" and msg["event"] == "connected"
         assert msg["data"]["status"] == "waiting"
+
+
+def test_change_on_worker_a_reaches_socket_on_worker_b(
+    worker_a: TestClient,
+    worker_b: TestClient,
+    staff_cookie: dict[str, str],
+    ticket_token: str,
+    seeded_biz: Seeded,
+) -> None:
+    worker_a.cookies.set("ql_session", staff_cookie["ql_session"])
+    with worker_b.websocket_connect(f"/ws/tickets/{ticket_token}") as ws:
+        assert recv(ws)["event"] == "connected"
+        r = worker_a.post(f"/api/console/counters/{seeded_biz.counter_id}/call-next")
+        assert r.status_code == 200, r.text
+        msg = recv(ws)
+        assert msg["event"] == "called" and msg["data"]["status"] == "called"
