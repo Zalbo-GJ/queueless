@@ -350,3 +350,16 @@ async def test_sends_on_one_socket_are_serialized() -> None:
         hub._dispatch(qid, "joined")
     await _drain(hub)
     assert sock.max_in_flight == 1
+
+
+async def test_connected_is_always_the_first_message() -> None:
+    hub = _offline_hub()
+    qid, db, sock = uuid.uuid4(), _Db(), _GoodSocket()
+    connect = asyncio.create_task(hub.connect(qid, sock, db.render))  # type: ignore[arg-type]
+    await asyncio.sleep(0.05)  # "connected" render is in flight (slow)
+    db.version = 2
+    hub._dispatch(qid, "called")
+    await connect
+    await _drain(hub)
+    assert sock.sent[0]["event"] == "connected"
+    assert sock.sent[-1]["data"] == {"version": 2}
