@@ -336,3 +336,17 @@ class _ConcurrencyCheckingSocket(_GoodSocket):
         await asyncio.sleep(0.02)
         self.sent.append(data)
         self.in_flight -= 1
+
+
+async def test_sends_on_one_socket_are_serialized() -> None:
+    hub = _offline_hub()
+    qid, sock = uuid.uuid4(), _ConcurrencyCheckingSocket()
+
+    async def render() -> dict[str, Any]:
+        return {"x": 1}
+
+    hub.register(qid, sock, render)  # type: ignore[arg-type]
+    for _ in range(5):
+        hub._dispatch(qid, "joined")
+    await _drain(hub)
+    assert sock.max_in_flight == 1
