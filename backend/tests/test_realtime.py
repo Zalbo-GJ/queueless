@@ -363,3 +363,17 @@ async def test_connected_is_always_the_first_message() -> None:
     await _drain(hub)
     assert sock.sent[0]["event"] == "connected"
     assert sock.sent[-1]["data"] == {"version": 2}
+
+
+async def test_send_timeout_drops_slow_render() -> None:
+    hub = _offline_hub(send_timeout=0.1)
+    qid, sock = uuid.uuid4(), _HangingSocket()
+
+    async def render() -> dict[str, Any]:
+        await asyncio.sleep(3600)
+        return {}
+
+    hub.register(qid, sock, render)  # type: ignore[arg-type]
+    hub._dispatch(qid, "joined")
+    await _drain(hub)
+    assert hub.connection_count(qid) == 0 and sock.closed
