@@ -377,3 +377,20 @@ async def test_send_timeout_drops_slow_render() -> None:
     hub._dispatch(qid, "joined")
     await _drain(hub)
     assert hub.connection_count(qid) == 0 and sock.closed
+
+
+async def test_resubscribe_dispatches_resync_to_registered_queues(redis_url: str) -> None:
+    _FlakyHub.calls = 0
+    hub = _FlakyHub(None, redis_url, lambda: None, 30.0, reconnect_delay=0.05)  # type: ignore[arg-type]
+    qid, sock = uuid.uuid4(), _GoodSocket()
+
+    async def render() -> dict[str, Any]:
+        return {"x": 1}
+
+    hub.register(qid, sock, render)  # type: ignore[arg-type]
+    await hub.start()
+    try:
+        await _wait_for(lambda: bool(sock.sent))  # nothing published: only a resync can send
+        assert sock.sent[0]["event"] == "resync"
+    finally:
+        await hub.stop()
