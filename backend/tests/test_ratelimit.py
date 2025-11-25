@@ -1,0 +1,52 @@
+import uuid
+from collections.abc import AsyncIterator, Iterator
+from typing import Any
+
+import httpx
+import pytest
+import pytest_asyncio
+from fastapi import FastAPI
+from redis.asyncio import Redis
+
+from app import ratelimit
+
+HDR = "X-Test-Client-IP"
+
+
+@pytest.fixture
+def limited(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Rate limits on, client IP taken from a test header (each test uses fresh IPs)."""
+    monkeypatch.setattr(app.state.settings, "rate_limits_enabled", True)
+    monkeypatch.setattr(app.state.settings, "client_ip_header", HDR)
+    yield
+
+
+@pytest_asyncio.fixture
+async def redis(app: FastAPI, redis_url: str) -> AsyncIterator[Redis]:
+    r = Redis.from_url(redis_url)
+    app.state.redis = r
+    yield r
+    del app.state.redis
+    await r.aclose()
+
+
+def ip() -> dict[str, str]:
+    return {HDR: f"10.0.{uuid.uuid4().int % 250}.{uuid.uuid4().int % 250}"}
+
+
+async def _login(client: httpx.AsyncClient, headers: dict[str, str]) -> httpx.Response:
+    return await client.post(
+        "/api/auth/login", json={"email": "nobody@x.co", "password": "wrongpass1"}, headers=headers
+    )
+
+
+async def test_login_limited_after_ten_per_minute(
+    client: httpx.AsyncClient, limited: None, redis: Redis
+) -> None:
+    h = ip()
+    for _ in range(10):
+        assert (await _login(client, h)).status_code == 401
+    r = await _login(client, h)
+    assert r.status_code == 429
+    assert r.json() == {"detail": "rate_limited"}
+    assert 0 < int(r.headers["Retry-After"]) <= 60
