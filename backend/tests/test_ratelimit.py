@@ -50,3 +50,11 @@ async def test_login_limited_after_ten_per_minute(
     assert r.status_code == 429
     assert r.json() == {"detail": "rate_limited"}
     assert 0 < int(r.headers["Retry-After"]) <= 60
+
+
+async def test_limits_are_per_ip(client: httpx.AsyncClient, limited: None, redis: Redis) -> None:
+    a, b = ip(), ip()
+    for _ in range(10):
+        await _login(client, a)
+    assert (await _login(client, a)).status_code == 429
+    assert (await _login(client, b)).status_code == 401
