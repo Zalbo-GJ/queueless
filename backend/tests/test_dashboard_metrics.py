@@ -185,3 +185,14 @@ def test_today_counts_waiting_until_now():
         ("10:45", 1),
         ("11:00", 1),
     ]
+
+
+def test_queue_length_averages_days():
+    a = fact(TicketStatus.DONE, joined_at=at(7, 5), wait_s=35 * 60)
+    b = fact(TicketStatus.DONE, joined_at=at(7, 20), wait_s=30 * 60)
+    d = compute_dashboard([a, b], "Europe/Kyiv", [DAY, date(2026, 11, 24)], at(23, 0, day=24))
+    assert [(s.time, s.waiting) for s in d.queue_length] == [
+        ("09:15", 0.5),
+        ("09:30", 1.0),
+        ("09:45", 0.5),
+    ]
