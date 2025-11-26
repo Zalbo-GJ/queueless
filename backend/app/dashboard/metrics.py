@@ -141,3 +141,74 @@ def _services(facts: list[TicketFacts]) -> list[ServiceRow]:
         )
         for sid, g in groups.items()
     ]
+
+
+def _staff(facts: list[TicketFacts]) -> list[StaffRow]:
+    groups: dict[UUID, list[TicketFacts]] = defaultdict(list)
+    for f in facts:
+        if f.status == TicketStatus.DONE and f.served_by_user_id is not None:
+            groups[f.served_by_user_id].append(f)
+    rows = [
+        StaffRow(user_id=uid, served=len(g), avg_service_s=_mean(_service_times(g)))
+        for uid, g in groups.items()
+    ]
+    rows.sort(key=lambda r: r.served, reverse=True)
+    return rows
+
+
+def _accuracy(facts: list[TicketFacts]) -> Accuracy:
+    eligible = sorted(
+        (f for f in facts if _wait(f) is not None and f.predicted_wait_s is not None),
+        key=lambda f: f.joined_at,
+    )
+    if not eligible:
+        return Accuracy(points=[], mae_s=None, within_range_pct=None)
+
+    def within(f: TicketFacts, actual: float) -> bool | None:
+        if f.predicted_p10_s is None or f.predicted_p90_s is None:
+            return None
+        return f.predicted_p10_s <= actual <= f.predicted_p90_s
+
+    errors: list[float] = []
+    ranged: list[bool] = []
+    points: list[tuple[float, float, bool]] = []
+    for f in eligible:
+        actual = _wait(f)
+        assert actual is not None and f.predicted_wait_s is not None
+        errors.append(abs(actual - f.predicted_wait_s))
+        w = within(f, actual)
+        if w is not None:
+            ranged.append(w)
+        points.append((f.predicted_wait_s, actual, bool(w)))
+    return Accuracy(
+        points=points[-MAX_POINTS:],
+        mae_s=sum(errors) / len(errors),
+        within_range_pct=100 * sum(ranged) / len(ranged) if ranged else None,
+    )
+
+
+def _served_per_hour(facts: list[TicketFacts], zone: ZoneInfo) -> list[int]:
+    buckets = [0] * 24
+    for f in facts:
+        if f.status == TicketStatus.DONE and f.finished_at is not None:
+            buckets[f.finished_at.astimezone(zone).hour] += 1
+    return buckets
+
+
+def _slot_instants(day: date, zone: ZoneInfo) -> list[tuple[str, datetime]]:
+    """Every 15-minute mark of a local day, as (label, aware datetime)."""
+    out = []
+    for i in range(24 * 60 // SLOT_MINUTES):
+        h, m = divmod(i * SLOT_MINUTES, 60)
+        local = datetime.combine(day, time(h, m), tzinfo=zone)
+        out.append((f"{h:02d}:{m:02d}", local))
+    return out
+
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_MICROSECOND = timedelta(microseconds=1)
+
+
+def _us(at: datetime) -> int:
+    """Exact integer microseconds since the epoch (cheap to compare, no tz math)."""
+    return (at - _EPOCH) // _MICROSECOND
