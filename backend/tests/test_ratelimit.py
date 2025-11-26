@@ -82,3 +82,19 @@ async def test_signup_and_demo_have_rules(
     assert (await client.post("/api/auth/signup", json={}, headers=h)).status_code == 429
     await client.post("/api/auth/demo", headers=h)
     assert (await client.post("/api/auth/demo", headers=h)).status_code == 429
+
+
+async def test_fails_open_when_redis_is_down(
+    app: FastAPI, client: httpx.AsyncClient, limited: None
+) -> None:
+    class Down:
+        async def incr(self, *_: Any) -> int:
+            raise ConnectionError("redis down")
+
+    app.state.redis = Down()
+    try:
+        h = ip()
+        for _ in range(12):
+            assert (await _login(client, h)).status_code == 401
+    finally:
+        del app.state.redis
