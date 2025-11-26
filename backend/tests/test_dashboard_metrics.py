@@ -196,3 +196,15 @@ def test_queue_length_averages_days():
         ("09:30", 1.0),
         ("09:45", 0.5),
     ]
+
+
+def test_queue_length_dst_day():
+    # Kyiv DST ends 2026-10-25 (04:00 -> 03:00 local); day has 25 hours
+    day = date(2026, 10, 25)
+    f = fact(
+        TicketStatus.DONE,
+        joined_at=datetime(2026, 10, 25, 6, 50, tzinfo=UTC),  # 08:50 local (UTC+2)
+        wait_s=30 * 60,
+    )
+    d = compute_dashboard([f], "Europe/Kyiv", [day], datetime(2026, 10, 26, tzinfo=UTC))
+    assert [(s.time, s.waiting) for s in d.queue_length] == [("09:00", 1.0), ("09:15", 1.0)]
