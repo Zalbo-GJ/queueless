@@ -127,3 +127,35 @@ async def test_dashboard_scoped_to_business(
     body = (await owner_client.get("/api/dashboard")).json()
     assert body["kpis"]["tickets"] == 1
     assert [s["name"] for s in body["services"]] == ["SA"]
+
+
+async def test_first_call_from_events(
+    owner_client: httpx.AsyncClient,
+    session: AsyncSession,
+    clock: FixedClock,
+) -> None:
+    bid = owner_client.account.business_id  # type: ignore[attr-defined]
+    biz = await session.get(Business, bid)
+    assert biz is not None
+    svc = await _service(session, bid, "General", "A")
+    counter = Counter(business_id=bid, name="C1", status="open")
+    session.add(counter)
+    await session.flush()
+    session.add(CounterService(counter_id=counter.id, service_id=svc.id))
+    await session.commit()
+
+    await join_queue(session, biz, svc.id, "x", None, clock)  # joined at 10:00
+    await session.commit()
+    clock.advance(300)
+    await call_next(session, counter, "system", clock)  # first call 10:05
+    await session.commit()
+    clock.advance(60)
+    await skip(session, counter, "system", clock, places=0)
+    await session.commit()
+    clock.advance(1200)
+    await call_next(session, counter, "system", clock)  # re-call 10:26
+    await session.commit()
+
+    body = (await owner_client.get("/api/dashboard")).json()
+    assert body["kpis"]["avg_wait_s"] == 300
+    assert body["services"][0]["avg_wait_s"] == 300
