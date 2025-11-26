@@ -58,3 +58,15 @@ async def test_limits_are_per_ip(client: httpx.AsyncClient, limited: None, redis
         await _login(client, a)
     assert (await _login(client, a)).status_code == 429
     assert (await _login(client, b)).status_code == 401
+
+
+async def test_join_limited(
+    client: httpx.AsyncClient, limited: None, redis: Redis, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(ratelimit.RULES, "join", (2, 60))
+    h = ip()
+    for _ in range(2):
+        r = await client.post("/api/public/businesses/nope/tickets", json={}, headers=h)
+        assert r.status_code != 429
+    r = await client.post("/api/public/businesses/nope/tickets", json={}, headers=h)
+    assert r.status_code == 429
