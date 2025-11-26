@@ -164,3 +164,14 @@ def test_queue_length_kyiv():
         ("09:30", 2),
         ("09:45", 1),
     ]
+
+
+def test_served_per_hour_local():
+    facts = [
+        fact(joined_at=at(8, 0), wait_s=0, service_s=10 * 60 + 0),  # 08:10Z
+        fact(joined_at=at(8, 40), wait_s=0, service_s=10 * 60),  # 08:50Z
+        fact(joined_at=at(11, 50), wait_s=0, service_s=10 * 60),  # 12:00Z
+    ]
+    h = compute_dashboard(facts, "Europe/Kyiv", [DAY], NOW).served_per_hour
+    assert len(h) == 24
+    assert h[10] == 2 and h[14] == 1 and sum(h) == 3
