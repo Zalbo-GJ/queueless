@@ -175,3 +175,13 @@ def test_served_per_hour_local():
     h = compute_dashboard(facts, "Europe/Kyiv", [DAY], NOW).served_per_hour
     assert len(h) == 24
     assert h[10] == 2 and h[14] == 1 and sum(h) == 3
+
+
+def test_today_counts_waiting_until_now():
+    f = fact(TicketStatus.WAITING, joined_at=at(10, 20))
+    d = compute_dashboard([f], "UTC", [DAY], at(11, 0))
+    assert [(s.time, s.waiting) for s in d.queue_length] == [
+        ("10:30", 1),
+        ("10:45", 1),
+        ("11:00", 1),
+    ]
