@@ -95,3 +95,13 @@ async def test_dashboard_range_validation(
     assert r.status_code == 200
     r = await owner_client.get("/api/dashboard?from=nope")
     assert r.status_code == 422
+
+
+async def test_dashboard_is_owner_only(
+    staff_client: httpx.AsyncClient, client: httpx.AsyncClient, clock: FixedClock
+) -> None:
+    r = await staff_client.get("/api/dashboard")
+    assert r.status_code == 403 and r.json()["detail"] == "owner_required"
+    client.cookies.clear()
+    r = await client.get("/api/dashboard")
+    assert r.status_code == 401
