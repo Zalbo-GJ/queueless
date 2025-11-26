@@ -212,3 +212,71 @@ _MICROSECOND = timedelta(microseconds=1)
 def _us(at: datetime) -> int:
     """Exact integer microseconds since the epoch (cheap to compare, no tz math)."""
     return (at - _EPOCH) // _MICROSECOND
+
+
+def _queue_length(
+    facts: list[TicketFacts], zone: ZoneInfo, days: list[date], now: datetime
+) -> list[QueueSlot]:
+    """Waiting count at each slot instant via a sorted sweep: O((n + slots) log n).
+
+    A ticket waits on [joined_at, end) where end = first of (first call, cancel, finish);
+    an open-ended interval waits forever. Intervals with end <= start are empty and dropped,
+    so for every kept interval `end <= instant` implies `start <= instant`, and the count at
+    an instant is simply #(starts <= instant) - #(ends <= instant).
+    """
+    if not facts or not days:
+        return []
+    starts: list[int] = []
+    ends: list[int] = []
+    for f in facts:
+        closers = [t for t in (f.first_called_at, f.cancelled_at, f.finished_at) if t]
+        end = min(closers) if closers else None
+        if end is not None and end <= f.joined_at:
+            continue
+        starts.append(_us(f.joined_at))
+        if end is not None:
+            ends.append(_us(end))
+    starts.sort()
+    ends.sort()
+
+    totals = [0] * (24 * 60 // SLOT_MINUTES)
+    labels = [lbl for lbl, _ in _slot_instants(days[0], zone)]
+    now_us = _us(now)
+    for day in days:
+        for idx, (_, local) in enumerate(_slot_instants(day, zone)):
+            instant = _us(local)
+            if instant > now_us:
+                break
+            totals[idx] += bisect_right(starts, instant) - bisect_right(ends, instant)
+    avg = [t / len(days) for t in totals]
+    first = next((i for i, v in enumerate(avg) if v), None)
+    if first is None:
+        return []
+    last = max(i for i, v in enumerate(avg) if v)
+    return [QueueSlot(time=labels[i], waiting=float(avg[i])) for i in range(first, last + 1)]
+
+
+def compute_dashboard(
+    facts: list[TicketFacts], tz: str, days: list[date], now: datetime
+) -> DashboardData:
+    zone = ZoneInfo(tz)
+    return DashboardData(
+        kpis=_kpis(facts),
+        services=_services(facts),
+        staff=_staff(facts),
+        queue_length=_queue_length(facts, zone, days, now),
+        served_per_hour=_served_per_hour(facts, zone),
+        accuracy=_accuracy(facts),
+    )
+
+
+__all__ = [
+    "Accuracy",
+    "DashboardData",
+    "Kpis",
+    "QueueSlot",
+    "ServiceRow",
+    "StaffRow",
+    "TicketFacts",
+    "compute_dashboard",
+]
