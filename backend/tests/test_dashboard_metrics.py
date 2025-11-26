@@ -279,3 +279,15 @@ def _reference_queue_length(facts, tz, days, now):
     if not nz:
         return []
     return [(labels[i], float(avg[i])) for i in range(nz[0], nz[-1] + 1)]
+
+
+def test_queue_length_matches_reference_definition():
+    for seed in range(3):
+        facts, days = _month_of_facts(per_day=12, n_days=4, seed=seed)
+        # `now` mid-way through the last day, so trailing slots are cut and waiting ones count
+        now = datetime(2026, 10, 4, 11, 37, tzinfo=UTC)
+        for tz in ("UTC", "Europe/Kyiv", "America/New_York"):
+            got = compute_dashboard(facts, tz, days, now).queue_length
+            assert [(s.time, s.waiting) for s in got] == _reference_queue_length(
+                facts, tz, days, now
+            )
