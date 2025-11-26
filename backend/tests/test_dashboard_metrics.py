@@ -69,3 +69,9 @@ def test_waits_and_p90():
     k = compute_dashboard(facts, "UTC", [DAY], NOW).kpis
     assert k.avg_wait_s == 750
     assert k.p90_wait_s == 1200
+
+
+def test_wait_uses_first_call():
+    f = fact(wait_s=300, joined_at=at(10))
+    k = compute_dashboard([f], "UTC", [DAY], NOW).kpis
+    assert k.avg_wait_s == 300
