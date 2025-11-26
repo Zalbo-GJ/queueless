@@ -70,3 +70,15 @@ async def test_join_limited(
         assert r.status_code != 429
     r = await client.post("/api/public/businesses/nope/tickets", json={}, headers=h)
     assert r.status_code == 429
+
+
+async def test_signup_and_demo_have_rules(
+    client: httpx.AsyncClient, limited: None, redis: Redis, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(ratelimit.RULES, "signup", (1, 3600))
+    monkeypatch.setitem(ratelimit.RULES, "demo", (1, 3600))
+    h = ip()
+    await client.post("/api/auth/signup", json={}, headers=h)
+    assert (await client.post("/api/auth/signup", json={}, headers=h)).status_code == 429
+    await client.post("/api/auth/demo", headers=h)
+    assert (await client.post("/api/auth/demo", headers=h)).status_code == 429
