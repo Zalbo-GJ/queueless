@@ -105,3 +105,25 @@ async def test_dashboard_is_owner_only(
     client.cookies.clear()
     r = await client.get("/api/dashboard")
     assert r.status_code == 401
+
+
+async def test_dashboard_scoped_to_business(
+    owner_client: httpx.AsyncClient,
+    session: AsyncSession,
+    make_owner: MakeAccount,
+    clock: FixedClock,
+) -> None:
+    other = await make_owner(email="b@test.dev", business_name="Other Biz")
+    mine = owner_client.account.business_id  # type: ignore[attr-defined]
+    day = date(2026, 11, 23)
+    joined = datetime(2026, 11, 23, 9, 0, tzinfo=UTC)
+    for bid, prefix, n in ((mine, "A", 1), (other.business_id, "B", 3)):
+        q = await _queue(session, bid, day)
+        svc = await _service(session, bid, "S" + prefix, prefix)
+        for _ in range(n):
+            session.add(_done(q, svc, joined, 60))
+    await session.commit()
+
+    body = (await owner_client.get("/api/dashboard")).json()
+    assert body["kpis"]["tickets"] == 1
+    assert [s["name"] for s in body["services"]] == ["SA"]
