@@ -75,3 +75,15 @@ def test_wait_uses_first_call():
     f = fact(wait_s=300, joined_at=at(10))
     k = compute_dashboard([f], "UTC", [DAY], NOW).kpis
     assert k.avg_wait_s == 300
+
+
+def test_rates():
+    facts = (
+        [fact(wait_s=60) for _ in range(6)]
+        + [fact(TicketStatus.NO_SHOW, wait_s=60) for _ in range(2)]
+        + [fact(TicketStatus.CANCELLED, cancelled_at=at(10, 30)) for _ in range(2)]
+    )
+    k = compute_dashboard(facts, "UTC", [DAY], NOW).kpis
+    assert k.no_show_rate == 0.25
+    assert k.cancel_rate == 0.2
+    assert k.avg_wait_s == 60  # cancelled have no wait
