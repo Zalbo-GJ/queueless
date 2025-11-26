@@ -87,3 +87,9 @@ def test_rates():
     assert k.no_show_rate == 0.25
     assert k.cancel_rate == 0.2
     assert k.avg_wait_s == 60  # cancelled have no wait
+
+
+def test_rates_null_denominators():
+    k = compute_dashboard([fact(TicketStatus.WAITING)], "UTC", [DAY], NOW).kpis
+    assert k.no_show_rate is None
+    assert k.cancel_rate == 0
