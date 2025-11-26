@@ -98,3 +98,14 @@ async def test_fails_open_when_redis_is_down(
             assert (await _login(client, h)).status_code == 401
     finally:
         del app.state.redis
+
+
+async def test_proxy_header_ignored_unless_configured(
+    app: FastAPI, client: httpx.AsyncClient, redis: Redis, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(app.state.settings, "rate_limits_enabled", True)
+    monkeypatch.setitem(ratelimit.RULES, "login", (1, 60))
+    await redis.delete(*[k async for k in redis.scan_iter("rl:login:127.0.0.1:*")] or ["_"])
+    # a spoofed header does not buy a fresh budget when no header is trusted
+    await _login(client, ip())
+    assert (await _login(client, ip())).status_code == 429
