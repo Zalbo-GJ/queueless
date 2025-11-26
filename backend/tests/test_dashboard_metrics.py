@@ -291,3 +291,15 @@ def test_queue_length_matches_reference_definition():
             assert [(s.time, s.waiting) for s in got] == _reference_queue_length(
                 facts, tz, days, now
             )
+
+
+def test_month_of_busy_days_is_fast():
+    import time as _time
+
+    facts, days = _month_of_facts(per_day=200, n_days=31, seed=1)
+    now = datetime(2026, 11, 1, tzinfo=UTC)
+    t0 = _time.perf_counter()
+    d = compute_dashboard(facts, "Europe/Kyiv", days, now)
+    elapsed = _time.perf_counter() - t0
+    assert d.kpis.tickets == 200 * 31 and d.queue_length
+    assert elapsed < 0.5, f"compute_dashboard took {elapsed:.2f}s"
