@@ -82,3 +82,16 @@ async def test_dashboard_defaults_to_today(
     assert body["timezone"] == "UTC"
     assert body["kpis"]["served"] == 1 and body["kpis"]["avg_wait_s"] == 300
     assert len(body["served_per_hour"]) == 24
+
+
+async def test_dashboard_range_validation(
+    owner_client: httpx.AsyncClient, clock: FixedClock
+) -> None:
+    r = await owner_client.get("/api/dashboard?from=2026-11-10&to=2026-11-01")
+    assert r.status_code == 422 and r.json()["detail"] == "invalid_range"
+    r = await owner_client.get("/api/dashboard?from=2026-10-01&to=2026-11-01")
+    assert r.status_code == 422 and r.json()["detail"] == "range_too_long"
+    r = await owner_client.get("/api/dashboard?from=2026-10-02&to=2026-11-01")
+    assert r.status_code == 200
+    r = await owner_client.get("/api/dashboard?from=nope")
+    assert r.status_code == 422
