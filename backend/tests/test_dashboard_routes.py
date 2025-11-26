@@ -159,3 +159,22 @@ async def test_first_call_from_events(
     body = (await owner_client.get("/api/dashboard")).json()
     assert body["kpis"]["avg_wait_s"] == 300
     assert body["services"][0]["avg_wait_s"] == 300
+
+
+async def test_range_uses_local_queue_date(
+    app, session: AsyncSession, make_owner: MakeAccount, clock: FixedClock
+) -> None:
+    acct = await make_owner(timezone="Europe/Kyiv")
+    q = await _queue(session, acct.business_id, date(2026, 11, 24))
+    svc = await _service(session, acct.business_id, "General", "A")
+    session.add(_done(q, svc, datetime(2026, 11, 24, 8, 0, tzinfo=UTC), 60))
+    await session.commit()
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+        await _login(c, acct)
+        r = await c.get("/api/dashboard?from=2026-11-24&to=2026-11-24")
+        assert r.json()["kpis"]["tickets"] == 1 and r.json()["timezone"] == "Europe/Kyiv"
+        r = await c.get("/api/dashboard?from=2026-11-23&to=2026-11-23")
+        assert r.json()["kpis"]["tickets"] == 0
+        # defaults: 10:00 UTC on 23rd is 12:00 Kyiv on the 23rd
+        assert (await c.get("/api/dashboard")).json()["from"] == "2026-11-23"
