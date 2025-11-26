@@ -193,3 +193,20 @@ async def test_names_and_emails(
     assert body["services"][0]["name"] == "Consultation"
     assert body["staff"][0]["email"] == acct.email
     assert body["staff"][0]["served"] == 1
+
+
+async def test_first_call_query_uses_queue_events_index(session: AsyncSession, biz: Business):
+    # queue_events is append-only across all tenants: the first-call lookup must reach it
+    # through ix_queue_events_queue_id, never a full scan (even when the planner is told
+    # seq scans are prohibitively expensive, a missing index path still shows up as one).
+    from sqlalchemy import text
+    from sqlalchemy.dialects import postgresql
+
+    from app.dashboard.queries import first_calls_statement
+
+    stmt = first_calls_statement(biz.id, date(2026, 11, 1), date(2026, 11, 30))
+    sql = str(stmt.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+    await session.execute(text("SET LOCAL enable_seqscan = off"))
+    plan = "\n".join(r[0] for r in (await session.execute(text(f"EXPLAIN {sql}"))).all())
+    assert "Seq Scan on queue_events" not in plan
+    assert "ix_queue_events_queue_id" in plan
