@@ -208,3 +208,74 @@ def test_queue_length_dst_day():
     )
     d = compute_dashboard([f], "Europe/Kyiv", [day], datetime(2026, 10, 26, tzinfo=UTC))
     assert [(s.time, s.waiting) for s in d.queue_length] == [("09:00", 1.0), ("09:15", 1.0)]
+
+
+def test_negative_wait_clamped_to_zero():
+    bad = fact(joined_at=at(10), wait_s=-30)
+    k = compute_dashboard([bad], "UTC", [DAY], NOW).kpis
+    assert k.avg_wait_s == 0 and k.p90_wait_s == 0
+
+
+def _month_of_facts(per_day: int, n_days: int, seed: int) -> tuple[list[TicketFacts], list[date]]:
+    import random
+
+    rng = random.Random(seed)
+    days = [date(2026, 10, 1) + timedelta(days=i) for i in range(n_days)]
+    facts: list[TicketFacts] = []
+    for day in days:
+        opening = datetime(day.year, day.month, day.day, 7, 0, tzinfo=UTC)
+        for _ in range(per_day):
+            joined = opening + timedelta(seconds=rng.uniform(0, 9 * 3600))
+            roll = rng.random()
+            if roll < 0.05:  # still waiting (no end at all)
+                facts.append(fact(TicketStatus.WAITING, joined_at=joined))
+            elif roll < 0.10:  # cancelled before being called
+                facts.append(
+                    fact(
+                        TicketStatus.CANCELLED,
+                        joined_at=joined,
+                        cancelled_at=joined + timedelta(seconds=rng.uniform(60, 900)),
+                    )
+                )
+            elif roll < 0.12:  # call stamped before join (clamped wait, empty interval)
+                facts.append(fact(joined_at=joined, wait_s=-rng.uniform(1, 60), service_s=300))
+            else:
+                facts.append(
+                    fact(
+                        joined_at=joined,
+                        wait_s=rng.uniform(0, 3600),
+                        service_s=rng.uniform(120, 900),
+                        user=USER,
+                        pred=(100.0, 600.0, 1200.0),
+                    )
+                )
+    return facts, days
+
+
+def _reference_queue_length(facts, tz, days, now):
+    """The original definition, evaluated literally (slow; only for small inputs)."""
+    from zoneinfo import ZoneInfo
+
+    from app.dashboard.metrics import _slot_instants
+
+    zone = ZoneInfo(tz)
+    intervals = []
+    for f in facts:
+        ends = [t for t in (f.first_called_at, f.cancelled_at, f.finished_at) if t]
+        intervals.append((f.joined_at, min(ends) if ends else None))
+    if not intervals or not days:
+        return []
+    totals = [0] * 96
+    labels = [lbl for lbl, _ in _slot_instants(days[0], zone)]
+    for day in days:
+        for idx, (_, instant) in enumerate(_slot_instants(day, zone)):
+            if instant > now:
+                break
+            totals[idx] += sum(
+                1 for s, e in intervals if s <= instant and (e is None or instant < e)
+            )
+    avg = [t / len(days) for t in totals]
+    nz = [i for i, v in enumerate(avg) if v]
+    if not nz:
+        return []
+    return [(labels[i], float(avg[i])) for i in range(nz[0], nz[-1] + 1)]
