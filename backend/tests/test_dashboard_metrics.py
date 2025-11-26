@@ -105,3 +105,22 @@ def test_accuracy():
     assert len(a.points) == 4
     assert sorted(p[2] for p in a.points) == [False, True, True, True]
     assert {(p[0], p[1]) for p in a.points} == {(400, 300), (600, 600), (800, 900), (1500, 1200)}
+
+
+def test_points_capped_at_500():
+    base = at(0)
+    facts = []
+    for i in range(600):
+        # first 100 have error 1000, remaining 500 have error 0
+        err = 1000 if i < 100 else 0
+        facts.append(
+            fact(
+                wait_s=100,
+                joined_at=base + timedelta(seconds=i),
+                pred=(0, 100 + err, 5000),
+            )
+        )
+    a = compute_dashboard(facts, "UTC", [DAY], NOW).accuracy
+    assert len(a.points) == 500
+    assert all(p[0] == 100 for p in a.points)  # the latest 500
+    assert a.mae_s == 1000 * 100 / 600
