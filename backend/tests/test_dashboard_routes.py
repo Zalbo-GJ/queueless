@@ -178,3 +178,18 @@ async def test_range_uses_local_queue_date(
         assert r.json()["kpis"]["tickets"] == 0
         # defaults: 10:00 UTC on 23rd is 12:00 Kyiv on the 23rd
         assert (await c.get("/api/dashboard")).json()["from"] == "2026-11-23"
+
+
+async def test_names_and_emails(
+    owner_client: httpx.AsyncClient, session: AsyncSession, clock: FixedClock
+) -> None:
+    acct = owner_client.account  # type: ignore[attr-defined]
+    q = await _queue(session, acct.business_id, date(2026, 11, 23))
+    svc = await _service(session, acct.business_id, "Consultation", "C")
+    session.add(_done(q, svc, datetime(2026, 11, 23, 9, 0, tzinfo=UTC), 120, acct.user_id))
+    await session.commit()
+
+    body = (await owner_client.get("/api/dashboard")).json()
+    assert body["services"][0]["name"] == "Consultation"
+    assert body["staff"][0]["email"] == acct.email
+    assert body["staff"][0]["served"] == 1
