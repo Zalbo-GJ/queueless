@@ -142,3 +142,14 @@ def test_service_and_staff_rows():
         2,
         900,
     )
+
+
+def test_staff_sorted_by_served():
+    u2 = uuid4()
+    facts = [
+        fact(wait_s=1, service_s=60, user=USER),
+        fact(wait_s=1, service_s=60, user=u2),
+        fact(wait_s=1, service_s=60, user=u2),
+    ]
+    d = compute_dashboard(facts, "UTC", [DAY], NOW)
+    assert [r.user_id for r in d.staff] == [u2, USER]
