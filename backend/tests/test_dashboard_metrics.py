@@ -1,0 +1,64 @@
+from datetime import UTC, date, datetime, timedelta
+from uuid import UUID, uuid4
+
+from app.dashboard.metrics import TicketFacts, compute_dashboard
+from app.models import TicketStatus
+
+SVC = uuid4()
+SVC2 = uuid4()
+USER = uuid4()
+NOW = datetime(2026, 11, 23, 23, 0, tzinfo=UTC)
+DAY = date(2026, 11, 23)
+
+
+def at(h: int, m: int = 0, s: int = 0, day: int = 23) -> datetime:
+    return datetime(2026, 11, day, h, m, s, tzinfo=UTC)
+
+
+def fact(
+    status: TicketStatus = TicketStatus.DONE,
+    joined_at: datetime | None = None,
+    wait_s: float | None = None,
+    service_id: UUID = SVC,
+    service_s: float | None = None,
+    user: UUID | None = None,
+    pred: tuple[float, float, float] | None = None,
+    **kw,
+) -> TicketFacts:
+    joined = joined_at or at(10)
+    first_called = joined + timedelta(seconds=wait_s) if wait_s is not None else None
+    started = first_called
+    finished = (
+        started + timedelta(seconds=service_s)
+        if started is not None and service_s is not None
+        else None
+    )
+    base = dict(
+        id=uuid4(),
+        service_id=service_id,
+        status=status,
+        joined_at=joined,
+        first_called_at=first_called,
+        started_at=started if service_s is not None else None,
+        finished_at=finished,
+        cancelled_at=None,
+        served_by_user_id=user,
+        predicted_p10_s=pred[0] if pred else None,
+        predicted_wait_s=pred[1] if pred else None,
+        predicted_p90_s=pred[2] if pred else None,
+    )
+    base.update(kw)
+    return TicketFacts(**base)  # type: ignore[arg-type]
+
+
+def test_empty_is_all_null():
+    d = compute_dashboard([], "UTC", [DAY], NOW)
+    k = d.kpis
+    assert k.tickets == 0 and k.served == 0
+    assert k.avg_wait_s is None and k.p90_wait_s is None
+    assert k.no_show_rate is None and k.cancel_rate is None
+    assert d.queue_length == []
+    assert d.served_per_hour == [0] * 24
+    assert d.accuracy.mae_s is None and d.accuracy.within_range_pct is None
+    assert d.accuracy.points == []
+    assert d.services == [] and d.staff == []
