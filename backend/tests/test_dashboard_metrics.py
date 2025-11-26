@@ -62,3 +62,10 @@ def test_empty_is_all_null():
     assert d.accuracy.mae_s is None and d.accuracy.within_range_pct is None
     assert d.accuracy.points == []
     assert d.services == [] and d.staff == []
+
+
+def test_waits_and_p90():
+    facts = [fact(wait_s=w) for w in (300, 600, 900, 1200)]
+    k = compute_dashboard(facts, "UTC", [DAY], NOW).kpis
+    assert k.avg_wait_s == 750
+    assert k.p90_wait_s == 1200
