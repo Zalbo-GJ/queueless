@@ -1,0 +1,84 @@
+import uuid
+from datetime import UTC, date, datetime, timedelta
+
+import httpx
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.clock import FixedClock
+from app.models import (
+    Business,
+    Counter,
+    CounterService,
+    Queue,
+    Service,
+    Ticket,
+    TicketStatus,
+)
+from app.queueing.operations import call_next, join_queue, skip
+from tests.conftest import MakeAccount, _login
+
+_seq = 0
+
+
+async def _queue(session: AsyncSession, business_id: uuid.UUID, day: date) -> Queue:
+    q = Queue(business_id=business_id, date=day)
+    session.add(q)
+    await session.flush()
+    return q
+
+
+async def _service(
+    session: AsyncSession, business_id: uuid.UUID, name: str, prefix: str
+) -> Service:
+    s = Service(business_id=business_id, name=name, prefix=prefix, default_duration_s=300)
+    session.add(s)
+    await session.flush()
+    return s
+
+
+def _ticket(q: Queue, svc: Service, joined: datetime, **kw) -> Ticket:
+    global _seq
+    _seq += 1
+    return Ticket(
+        queue_id=q.id,
+        service_id=svc.id,
+        number=_seq,
+        display_code=f"X{_seq}",
+        token=f"tok-{_seq}-{uuid.uuid4().hex}",
+        customer_name="c",
+        position_key=float(_seq),
+        joined_at=joined,
+        **kw,
+    )
+
+
+def _done(q: Queue, svc: Service, joined: datetime, wait_s: int, user: uuid.UUID | None = None):
+    called = joined + timedelta(seconds=wait_s)
+    return _ticket(
+        q,
+        svc,
+        joined,
+        status=TicketStatus.DONE,
+        called_at=called,
+        started_at=called,
+        finished_at=called + timedelta(seconds=600),
+        served_by_user_id=user,
+    )
+
+
+async def test_dashboard_defaults_to_today(
+    owner_client: httpx.AsyncClient, session: AsyncSession, clock: FixedClock
+) -> None:
+    bid = owner_client.account.business_id  # type: ignore[attr-defined]
+    q = await _queue(session, bid, date(2026, 11, 23))
+    svc = await _service(session, bid, "General", "A")
+    session.add(_done(q, svc, datetime(2026, 11, 23, 9, 0, tzinfo=UTC), 300))
+    await session.commit()
+
+    r = await owner_client.get("/api/dashboard")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["from"] == body["to"] == "2026-11-23"
+    assert body["timezone"] == "UTC"
+    assert body["kpis"]["served"] == 1 and body["kpis"]["avg_wait_s"] == 300
+    assert len(body["served_per_hour"]) == 24
