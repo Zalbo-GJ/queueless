@@ -153,3 +153,14 @@ def test_staff_sorted_by_served():
     ]
     d = compute_dashboard(facts, "UTC", [DAY], NOW)
     assert [r.user_id for r in d.staff] == [u2, USER]
+
+
+def test_queue_length_kyiv():
+    a = fact(TicketStatus.DONE, joined_at=at(7, 5), wait_s=35 * 60)  # called 07:40Z
+    b = fact(TicketStatus.DONE, joined_at=at(7, 20), wait_s=30 * 60)  # 07:50Z
+    d = compute_dashboard([a, b], "Europe/Kyiv", [DAY], NOW)
+    assert [(s.time, s.waiting) for s in d.queue_length] == [
+        ("09:15", 1),
+        ("09:30", 2),
+        ("09:45", 1),
+    ]
