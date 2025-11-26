@@ -124,3 +124,21 @@ def test_points_capped_at_500():
     assert len(a.points) == 500
     assert all(p[0] == 100 for p in a.points)  # the latest 500
     assert a.mae_s == 1000 * 100 / 600
+
+
+def test_service_and_staff_rows():
+    facts = [
+        fact(service_id=SVC, wait_s=60, service_s=600, user=USER),
+        fact(service_id=SVC, wait_s=120, service_s=1200, user=USER),
+    ]
+    d = compute_dashboard(facts, "UTC", [DAY], NOW)
+    assert len(d.services) == 1
+    s = d.services[0]
+    assert (s.service_id, s.tickets, s.served) == (SVC, 2, 2)
+    assert s.avg_service_s == 900 and s.avg_wait_s == 90
+    assert len(d.staff) == 1
+    assert (d.staff[0].user_id, d.staff[0].served, d.staff[0].avg_service_s) == (
+        USER,
+        2,
+        900,
+    )
