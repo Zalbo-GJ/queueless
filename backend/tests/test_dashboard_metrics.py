@@ -93,3 +93,15 @@ def test_rates_null_denominators():
     k = compute_dashboard([fact(TicketStatus.WAITING)], "UTC", [DAY], NOW).kpis
     assert k.no_show_rate is None
     assert k.cancel_rate == 0
+
+
+def test_accuracy():
+    preds = [(200, 400, 600), (400, 600, 800), (500, 800, 1000), (1300, 1500, 2000)]
+    facts = [fact(wait_s=w, pred=p) for w, p in zip((300, 600, 900, 1200), preds, strict=True)]
+    facts.append(fact(wait_s=500))  # no prediction
+    a = compute_dashboard(facts, "UTC", [DAY], NOW).accuracy
+    assert a.mae_s == 125
+    assert a.within_range_pct == 75
+    assert len(a.points) == 4
+    assert sorted(p[2] for p in a.points) == [False, True, True, True]
+    assert {(p[0], p[1]) for p in a.points} == {(400, 300), (600, 600), (800, 900), (1500, 1200)}
