@@ -157,3 +157,15 @@ async def test_takeover_other_business_404(
         assert r.status_code == 404 and r.json() == {"detail": "not_found"}
         r = await client.post(f"/api/demo/counters/{uuid.uuid4()}/{action}")
         assert r.status_code == 404 and r.json() == {"detail": "not_found"}
+
+
+async def test_non_sandbox_404(owner_client: httpx.AsyncClient, clock: FixedClock) -> None:
+    calls = [
+        owner_client.get("/api/demo/state"),
+        owner_client.post("/api/demo/simulation", json={"running": True}),
+        owner_client.post(f"/api/demo/counters/{uuid.uuid4()}/takeover"),
+        owner_client.post(f"/api/demo/counters/{uuid.uuid4()}/handback"),
+    ]
+    for call in calls:
+        r = await call
+        assert r.status_code == 404 and r.json() == {"detail": "not_found"}
