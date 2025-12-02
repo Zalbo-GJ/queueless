@@ -1,0 +1,70 @@
+import asyncio
+import uuid
+from collections.abc import Iterator
+from datetime import datetime, timedelta
+from typing import Any
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.clock import FixedClock
+from app.models import Business, Counter, Queue, Ticket
+from app.queueing.snapshot import build_public_snapshot
+from app.timers.scheduler import RecordingScheduler, get_scheduler
+from tests.conftest import Seeded
+from tests.test_demo import demo_on  # noqa: F401
+
+
+@pytest.fixture
+def sched(app: FastAPI) -> Iterator[RecordingScheduler]:
+    rec = RecordingScheduler()
+    app.dependency_overrides[get_scheduler] = lambda: rec
+    yield rec
+    app.dependency_overrides.pop(get_scheduler, None)
+
+
+async def _open_demo(client: httpx.AsyncClient) -> dict[str, Any]:
+    r = await client.post("/api/auth/demo")
+    assert r.status_code == 201, r.text
+    biz: dict[str, Any] = r.json()["business"]
+    return biz
+
+
+async def _biz(session: AsyncSession, biz_id: str) -> Business:
+    biz = await session.get(Business, uuid.UUID(biz_id), populate_existing=True)
+    assert biz is not None
+    return biz
+
+
+async def _counter_ids(client: httpx.AsyncClient) -> list[str]:
+    state = (await client.get("/api/demo/state")).json()
+    return [c["id"] for c in state["counters"]]
+
+
+@pytest.mark.usefixtures("demo_on")
+async def test_state(client: httpx.AsyncClient, clock: FixedClock, session: AsyncSession) -> None:
+    b = await _open_demo(client)
+    r = await client.get("/api/demo/state")
+    assert r.status_code == 200, r.text
+    state = r.json()
+    biz = await _biz(session, b["id"])
+    assert state["scale"] == 10
+    assert state["running"] is False
+    assert state["taken_over"] == []
+    assert [c["name"] for c in state["counters"]] == ["Counter 1", "Counter 2", "Counter 3"]
+    counters = (await session.scalars(select(Counter).where(Counter.business_id == biz.id))).all()
+    assert {c["id"] for c in state["counters"]} == {str(c.id) for c in counters}
+    expires = datetime.fromisoformat(state["expires_at"])
+    assert expires == biz.created_at + timedelta(minutes=60)
+    # real anchor = the (fixed) clock at creation, so the sim clock sits on its anchor
+    assert datetime.fromisoformat(state["sim_now"]) == datetime.fromisoformat(
+        biz.settings["sim"]["sim_anchor"]
+    )
+    clock.advance(6)  # 6 real seconds = 1 simulated minute
+    later = (await client.get("/api/demo/state")).json()
+    assert datetime.fromisoformat(later["sim_now"]) - datetime.fromisoformat(
+        state["sim_now"]
+    ) == timedelta(minutes=1)
