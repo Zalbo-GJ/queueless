@@ -101,3 +101,18 @@ def test_arrivals_mean() -> None:
     mean = sum(arrivals(rng) for _ in range(20000)) / 20000
     assert abs(mean - 0.15) < 0.02
     assert TICK_REAL_S == 3.0
+
+
+async def test_tick_idle_counter_calls(session: AsyncSession, plain: None) -> None:
+    biz, real = await _sandbox(session)
+    c1 = await _idle_counter_1(session, biz, real)
+    pairs = await _tick(session, biz, real)
+    t = await _current(session, c1)
+    assert t is not None and t.status == TicketStatus.CALLED
+    ev = (
+        await session.scalars(
+            select(QueueEvent).where(QueueEvent.ticket_id == t.id, QueueEvent.type == "called")
+        )
+    ).one()
+    assert ev.actor == "sim"
+    assert pairs == [(t.queue_id, "called")]
