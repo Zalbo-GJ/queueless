@@ -149,3 +149,22 @@ async def test_tick_starts_after_delay_and_finishes_after_duration(
     done = await session.get(Ticket, tid, populate_existing=True)
     assert done is not None and done.status == TicketStatus.DONE
     assert (done.queue_id, "finished") in pairs
+
+
+async def test_no_show_never_started(
+    session: AsyncSession, plain: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        sim, "fate", lambda _id, _d: Fate(600.0, 20.0, no_show=True, cancel_after_s=None)
+    )
+    biz, real = await _sandbox(session)
+    c1 = await _idle_counter_1(session, biz, real)
+    await _tick(session, biz, real)
+    t = await _current(session, c1)
+    assert t is not None and t.status == TicketStatus.CALLED
+    tid = t.id
+    for _ in range(5):
+        real.advance(10)
+        await _tick(session, biz, real)
+        t = await _current(session, c1)
+        assert t is not None and t.id == tid and t.status == TicketStatus.CALLED
