@@ -50,3 +50,17 @@ async def test_demo_signs_in_to_a_ready_business(
         "Passports",
         "General enquiries",
     }
+
+
+async def test_each_visitor_gets_their_own_business(
+    app: FastAPI,
+    client: httpx.AsyncClient,
+    demo_on: None,
+    clock: FixedClock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(app.state.settings, "client_ip_header", "X-Test-IP")
+    first = (await client.post("/api/auth/demo", headers={"X-Test-IP": "10.0.0.1"})).json()
+    second = (await client.post("/api/auth/demo", headers={"X-Test-IP": "10.0.0.2"})).json()
+    assert first["business"]["slug"] != second["business"]["slug"]
+    assert first["user"]["email"] != second["user"]["email"]
