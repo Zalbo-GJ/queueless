@@ -168,3 +168,18 @@ async def test_no_show_never_started(
         await _tick(session, biz, real)
         t = await _current(session, c1)
         assert t is not None and t.id == tid and t.status == TicketStatus.CALLED
+
+
+async def test_taken_over_counter_untouched(session: AsyncSession, plain: None) -> None:
+    biz, real = await _sandbox(session)
+    c1 = await _idle_counter_1(session, biz, real)
+    biz.settings = {**biz.settings, "sim": {**biz.settings["sim"], "taken_over": [str(c1.id)]}}
+    await session.commit()
+    pairs = await _tick(session, biz, real)
+    assert await _current(session, c1) is None
+    assert pairs == []
+    # an idle counter that is not taken over is driven as usual
+    biz.settings = {**biz.settings, "sim": {**biz.settings["sim"], "taken_over": []}}
+    await session.commit()
+    await _tick(session, biz, real)
+    assert await _current(session, c1) is not None
