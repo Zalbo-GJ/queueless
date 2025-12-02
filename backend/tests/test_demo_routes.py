@@ -96,3 +96,22 @@ async def test_start_enqueues_tick_and_bumps_generation(
     await client.post("/api/demo/simulation", json={"running": True})
     assert (await _biz(session, b["id"])).settings["sim"]["generation"] == 2
     assert sched.calls[-1] == ("sim_tick", (b["id"], "2"), 0.0, f"sim:{b['id']}:2:0")
+
+
+@pytest.mark.usefixtures("demo_on")
+async def test_pause_sets_running_false(
+    client: httpx.AsyncClient,
+    clock: FixedClock,
+    session: AsyncSession,
+    sched: RecordingScheduler,
+) -> None:
+    b = await _open_demo(client)
+    await client.post("/api/demo/simulation", json={"running": True})
+    r = await client.post("/api/demo/simulation", json={"running": False})
+    assert r.status_code == 200 and r.json()["running"] is False
+    sim = (await _biz(session, b["id"])).settings["sim"]
+    assert sim["running"] is False and sim["generation"] == 1
+    # pausing a paused simulation is a no-op
+    r = await client.post("/api/demo/simulation", json={"running": False})
+    assert r.status_code == 200 and r.json()["running"] is False
+    assert len(sched.calls) == 1
