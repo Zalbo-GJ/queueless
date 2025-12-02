@@ -48,3 +48,86 @@ def test_sim_anchor_weekday() -> None:
     assert sim_anchor_for(sun) == datetime(2026, 11, 20, 10, 0, tzinfo=UTC)
     mon = datetime(2026, 11, 23, 23, 59, tzinfo=UTC)
     assert sim_anchor_for(mon) == datetime(2026, 11, 23, 10, 0, tzinfo=UTC)
+
+
+async def test_sandbox_shape(session: AsyncSession) -> None:
+    real = FixedClock(datetime(2026, 11, 21, 12, 0, tzinfo=UTC))  # a Saturday
+    user, biz = await create_sandbox(session, real)
+    await session.commit()
+
+    assert biz.name == "Demo City Service Center"
+    assert biz.timezone == "UTC"
+    assert biz.is_demo is True
+    assert user.email.endswith("@demo.queueless.invalid")
+    sim = biz.settings["sim"]
+    assert sim["running"] is False and sim["scale"] == 10 and sim["generation"] == 0
+    assert sim["taken_over"] == []
+    assert sim["sim_anchor"] == datetime(2026, 11, 20, 10, 0, tzinfo=UTC).isoformat()
+    assert (
+        sandbox_expires_at(biz)
+        == biz.created_at + SANDBOX_TTL
+        == biz.created_at + timedelta(minutes=60)
+    )
+    assert all(biz.opening_hours[d] == [["08:00", "22:00"]] for d in biz.opening_hours)
+    assert len(biz.opening_hours) == 7
+
+    svcs = (await session.scalars(select(Service).where(Service.business_id == biz.id))).all()
+    assert {(s.name, s.prefix, s.default_duration_s) for s in svcs} == {
+        ("Driving licence", "D", 720),
+        ("Passports", "P", 1080),
+        ("General enquiries", "G", 360),
+    }
+    by_id = {s.id: s.prefix for s in svcs}
+    counters = (
+        await session.scalars(
+            select(Counter).where(Counter.business_id == biz.id).order_by(Counter.name)
+        )
+    ).all()
+    assert [c.name for c in counters] == ["Counter 1", "Counter 2", "Counter 3"]
+    served = {}
+    for c in counters:
+        ids = await session.scalars(
+            select(CounterService.service_id).where(CounterService.counter_id == c.id)
+        )
+        served[c.name] = {by_id[i] for i in ids}
+    assert served == {
+        "Counter 1": {"D", "P", "G"},
+        "Counter 2": {"D", "G"},
+        "Counter 3": {"P", "G"},
+    }
+
+    sim_now = datetime(2026, 11, 20, 10, 0, tzinfo=UTC)
+    sim_date = sim_now.date()
+    queue = await session.scalar(
+        select(Queue).where(Queue.business_id == biz.id, Queue.date == sim_date)
+    )
+    assert queue is not None
+    tickets = (await session.scalars(select(Ticket).where(Ticket.queue_id == queue.id))).all()
+    waiting = [t for t in tickets if t.status == TicketStatus.WAITING]
+    assert len(waiting) == 12
+    for c in counters:
+        assert c.current_ticket_id is not None
+        cur = next(t for t in tickets if t.id == c.current_ticket_id)
+        assert cur.status == TicketStatus.SERVING
+        assert cur.started_at is not None and cur.started_at.date() == sim_date
+    joined = sorted(t.joined_at for t in tickets)
+    assert joined[0] == sim_now - timedelta(minutes=30)
+    assert joined[-1] == sim_now - timedelta(minutes=2)
+    assert len(set(joined)) == 15
+    mix = Counter_([by_id[t.service_id] for t in tickets])
+    assert mix == {"D": 4, "P": 4, "G": 7}
+    events = (
+        await session.scalars(select(QueueEvent).where(QueueEvent.queue_id == queue.id))
+    ).all()
+    assert {e.actor for e in events if e.type in ("called", "started")} == {"sim"}
+    assert sum(e.type == "joined" for e in events) == 15
+    # history: 14 closed queues on the 14 sim days before the sim date, none on the real date
+    past = (
+        await session.scalars(
+            select(Queue.date).where(Queue.business_id == biz.id, Queue.is_open.is_(False))
+        )
+    ).all()
+    assert set(past) == {date(2026, 11, 20) - timedelta(days=k) for k in range(1, 15)}
+    assert date(2026, 11, 21) not in set(past)
+    assert min(past) == date(2026, 11, 6) and max(past) == date(2026, 11, 19)
+    assert all(t.phone is None for t in tickets)
