@@ -204,3 +204,48 @@ async def test_console_normal_business_unaffected(
 ) -> None:
     r = await staff_client.post(f"/api/console/counters/{seeded_biz.counter_id}/pause")
     assert r.status_code == 200, r.text
+
+
+@pytest.mark.usefixtures("demo_on")
+async def test_public_views_have_demo(
+    client: httpx.AsyncClient,
+    clock: FixedClock,
+    session: AsyncSession,
+    seeded_biz: Seeded,
+) -> None:
+    b = await _open_demo(client)
+    biz = await _biz(session, b["id"])
+    sim_anchor = datetime.fromisoformat(biz.settings["sim"]["sim_anchor"])
+
+    page = (await client.get(f"/api/public/businesses/{b['slug']}")).json()
+    assert page["demo"]["scale"] == 10
+    assert datetime.fromisoformat(page["demo"]["sim_now"]) == sim_anchor
+    svc_id = page["services"][0]["id"]
+    joined = await client.post(
+        f"/api/public/businesses/{b['slug']}/tickets",
+        json={"service_id": svc_id, "customer_name": "Visitor"},
+    )
+    assert joined.status_code == 201, joined.text
+    assert joined.json()["demo"]["scale"] == 10
+    view = (await client.get(f"/api/public/tickets/{joined.json()['token']}")).json()
+    assert view["demo"]["scale"] == 10
+    assert datetime.fromisoformat(view["demo"]["sim_now"]) == sim_anchor
+
+    token = joined.json()["token"]
+    queue_id = (await session.scalars(select(Ticket.queue_id).where(Ticket.token == token))).one()
+    snap = await build_public_snapshot(session, queue_id, FixedClock(sim_anchor))
+    assert snap.demo is not None and snap.demo.scale == 10
+
+    # a normal business: demo is null everywhere
+    normal = (await client.get(f"/api/public/businesses/{seeded_biz.slug}")).json()
+    assert normal["demo"] is None
+    j = await client.post(
+        f"/api/public/businesses/{seeded_biz.slug}/tickets",
+        json={"service_id": str(seeded_biz.svc_a), "customer_name": "Ira"},
+    )
+    assert j.json()["demo"] is None
+    assert (await client.get(f"/api/public/tickets/{j.json()['token']}")).json()["demo"] is None
+    nq = (
+        await session.scalars(select(Queue.id).where(Queue.business_id == seeded_biz.business_id))
+    ).one()
+    assert (await build_public_snapshot(session, nq, clock)).demo is None
