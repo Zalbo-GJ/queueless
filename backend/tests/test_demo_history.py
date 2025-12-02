@@ -142,3 +142,21 @@ async def test_history_shape(
         await session.refresh(s)
         assert s.completions_count > 5
         assert s.ewma_mean_s is not None
+
+
+async def test_dashboard_full_after_demo(
+    client: httpx.AsyncClient,
+    demo_on: None,  # noqa: F811
+    clock: FixedClock,
+) -> None:
+    assert (await client.post("/api/auth/demo")).status_code == 201
+    today = local_date("UTC", clock.now())
+    r = await client.get(
+        "/api/dashboard", params={"from": str(today - timedelta(days=7)), "to": str(today)}
+    )
+    assert r.status_code == 200
+    d = r.json()
+    assert d["kpis"]["served"] > 0
+    for k in ("avg_wait_s", "mae_s", "within_range_pct"):
+        assert d["kpis"][k] is not None
+    assert d["queue_length"]
