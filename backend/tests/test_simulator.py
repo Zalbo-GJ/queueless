@@ -77,3 +77,20 @@ def test_fate_deterministic() -> None:
     tid = uuid.uuid4()
     assert fate(tid, 720) == fate(tid, 720)
     assert fate(tid, 720) != fate(uuid.uuid4(), 720)
+
+
+def test_fate_rates() -> None:
+    rng = random.Random(1)
+    fates = [fate(uuid.UUID(int=rng.getrandbits(128)), 720) for _ in range(5000)]
+    n = len(fates)
+    no_show = sum(f.no_show for f in fates) / n
+    cancels = sum(f.cancel_after_s is not None for f in fates) / n
+    overruns = sum(f.duration_s > 1.4 * 720 for f in fates) / n
+    assert abs(no_show - 0.08) <= 0.015
+    assert abs(cancels - 0.05) <= 0.015
+    assert abs(overruns - 0.07) <= 0.015
+    for f in fates:
+        d = f.duration_s
+        assert 0.6 * 720 <= d <= 1.4 * 720 or 2.5 * 0.6 * 720 <= d <= 2.5 * 1.4 * 720
+        assert 20 <= f.start_delay_s <= 90
+        assert f.cancel_after_s is None or 300 <= f.cancel_after_s <= 1800
