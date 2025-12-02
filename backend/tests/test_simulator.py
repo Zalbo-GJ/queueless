@@ -401,3 +401,10 @@ async def test_sim_joins_record_actor_sim(
         )
     )
     assert len(actors) == 16 and set(actors) == {"sim"}  # 15 at sandbox start + 1 arrival
+
+
+def test_missing_default_has_floor() -> None:
+    assert sim._default({}, uuid.uuid4()) == sim.MIN_DEFAULT_S == 60
+    sid = uuid.uuid4()
+    assert sim._default({sid: 0}, sid) == 60
+    assert sim._default({sid: 720}, sid) == 720
