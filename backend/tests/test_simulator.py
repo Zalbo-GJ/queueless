@@ -485,3 +485,23 @@ async def test_tick_rng_seeded_by_generation(
         random.Random(f"{biz.id}:2:0").random(),
     ]
     assert draws[0] != draws[1]
+
+
+async def test_start_rechecks_current_ticket(
+    session: AsyncSession, plain: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If the counter's current ticket changed after the fate was evaluated, don't start."""
+    biz, real = await _sandbox(session)
+    c1 = await _idle_counter_1(session, biz, real)
+    await _tick(session, biz, real)
+    real.advance(4)  # past the 30 s start delay
+
+    async def swapped(s: AsyncSession, counter: Counter, ticket_id: uuid.UUID) -> None:
+        await real_expect(s, counter, uuid.uuid4())  # as if another ticket became current
+
+    real_expect = sim._expect_current
+    monkeypatch.setattr(sim, "_expect_current", swapped)
+    pairs = await _tick(session, biz, real)
+    t = await _current(session, c1)
+    assert t is not None and t.status == TicketStatus.CALLED
+    assert "started" not in [e for _, e in pairs]
