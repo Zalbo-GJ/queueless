@@ -169,3 +169,7 @@ async def test_non_sandbox_404(owner_client: httpx.AsyncClient, clock: FixedCloc
     for call in calls:
         r = await call
         assert r.status_code == 404 and r.json() == {"detail": "not_found"}
+
+
+async def test_demo_routes_require_login(client: httpx.AsyncClient) -> None:
+    assert (await client.get("/api/demo/state")).status_code == 401
