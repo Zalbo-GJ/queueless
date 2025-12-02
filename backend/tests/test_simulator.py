@@ -408,3 +408,41 @@ def test_missing_default_has_floor() -> None:
     sid = uuid.uuid4()
     assert sim._default({sid: 0}, sid) == 60
     assert sim._default({sid: 720}, sid) == 720
+
+
+async def test_failing_tick_backs_off_and_resets(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    plain: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.timers.jobs as jobs
+
+    assert [jobs.sim_retry_delay(f) for f in range(6)] == [3.0, 6.0, 12.0, 24.0, 30.0, 30.0]
+    biz, real = await _sandbox(session)
+    sched, pub = RecordingScheduler(), FakePublisher()
+    ctx = _ctx(sessionmaker, real, sched, pub)
+    real_run = jobs.run_tick
+
+    async def boom(*a: Any, **k: Any) -> Any:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(jobs, "run_tick", boom)
+    with pytest.raises(RuntimeError):
+        await sim_tick(ctx, str(biz.id), "1", "0", "0")
+    with pytest.raises(RuntimeError):
+        await sim_tick(ctx, str(biz.id), "1", "1", "3")
+    assert _sched_ticks(sched) == [
+        ("sim_tick", (str(biz.id), "1", "1", "1"), 6.0, f"sim:{biz.id}:1:1"),
+        ("sim_tick", (str(biz.id), "1", "2", "4"), 30.0, f"sim:{biz.id}:1:2"),
+    ]
+    assert not any(c[0] == "process_queue" for c in sched.calls)
+
+    monkeypatch.setattr(jobs, "run_tick", real_run)
+    await sim_tick(ctx, str(biz.id), "1", "2", "4")
+    assert _sched_ticks(sched)[-1] == (
+        "sim_tick",
+        (str(biz.id), "1", "3", "0"),
+        3.0,
+        f"sim:{biz.id}:1:3",
+    )
