@@ -338,3 +338,19 @@ async def _visitor_first(session: AsyncSession, biz: Business, real: FixedClock)
     t.position_key = -1.0
     await session.commit()
     return t
+
+
+async def test_visitor_ticket_never_no_shows(
+    session: AsyncSession, plain: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sim, "fate", lambda _id, _d: Fate(600.0, 20.0, True, None))
+    biz, real = await _sandbox(session)
+    c1 = await _idle_counter_1(session, biz, real)
+    visitor = await _visitor_first(session, biz, real)
+    await _tick(session, biz, real)
+    t = await _current(session, c1)
+    assert t is not None and t.id == visitor.id and t.status == TicketStatus.CALLED
+    real.advance(3)  # 30 sim s > 20 s start delay
+    await _tick(session, biz, real)
+    t = await _current(session, c1)
+    assert t is not None and t.id == visitor.id and t.status == TicketStatus.SERVING
