@@ -64,3 +64,15 @@ async def test_each_visitor_gets_their_own_business(
     second = (await client.post("/api/auth/demo", headers={"X-Test-IP": "10.0.0.2"})).json()
     assert first["business"]["slug"] != second["business"]["slug"]
     assert first["user"]["email"] != second["user"]["email"]
+
+
+async def test_a_repeat_click_returns_to_the_same_sandbox(
+    client: httpx.AsyncClient, demo_on: None, clock: FixedClock
+) -> None:
+    first = await client.post("/api/auth/demo")
+    assert first.status_code == 201
+    again = await client.post("/api/auth/demo")
+    assert again.status_code == 200
+    assert again.json() == first.json()
+    me = await client.get("/api/auth/me")
+    assert me.json()["business"]["slug"] == first.json()["business"]["slug"]
