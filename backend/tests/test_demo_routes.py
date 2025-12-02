@@ -68,3 +68,31 @@ async def test_state(client: httpx.AsyncClient, clock: FixedClock, session: Asyn
     assert datetime.fromisoformat(later["sim_now"]) - datetime.fromisoformat(
         state["sim_now"]
     ) == timedelta(minutes=1)
+
+
+@pytest.mark.usefixtures("demo_on")
+async def test_start_enqueues_tick_and_bumps_generation(
+    client: httpx.AsyncClient,
+    clock: FixedClock,
+    session: AsyncSession,
+    sched: RecordingScheduler,
+) -> None:
+    b = await _open_demo(client)
+    r = await client.post("/api/demo/simulation", json={"running": True})
+    assert r.status_code == 200, r.text
+    assert r.json()["running"] is True
+    sim = (await _biz(session, b["id"])).settings["sim"]
+    assert sim["running"] is True and sim["generation"] == 1
+    assert sched.calls == [("sim_tick", (b["id"], "1"), 0.0, f"sim:{b['id']}:1:0")]
+
+    # starting again while running: no second chain, same generation
+    again = await client.post("/api/demo/simulation", json={"running": True})
+    assert again.status_code == 200 and again.json()["running"] is True
+    assert (await _biz(session, b["id"])).settings["sim"]["generation"] == 1
+    assert len(sched.calls) == 1
+
+    # pause then restart: a new generation and a fresh chain
+    await client.post("/api/demo/simulation", json={"running": False})
+    await client.post("/api/demo/simulation", json={"running": True})
+    assert (await _biz(session, b["id"])).settings["sim"]["generation"] == 2
+    assert sched.calls[-1] == ("sim_tick", (b["id"], "2"), 0.0, f"sim:{b['id']}:2:0")
