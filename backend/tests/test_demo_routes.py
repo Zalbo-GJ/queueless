@@ -121,3 +121,25 @@ async def test_pause_sets_running_false(
 async def test_simulation_body_validated(client: httpx.AsyncClient, clock: FixedClock) -> None:
     await _open_demo(client)
     assert (await client.post("/api/demo/simulation", json={})).status_code == 422
+
+
+@pytest.mark.usefixtures("demo_on")
+async def test_takeover_handback(
+    client: httpx.AsyncClient, clock: FixedClock, session: AsyncSession
+) -> None:
+    b = await _open_demo(client)
+    c1, c2, _ = await _counter_ids(client)
+    r = await client.post(f"/api/demo/counters/{c1}/takeover")
+    assert r.status_code == 200, r.text
+    assert r.json()["taken_over"] == [c1]
+    r = await client.post(f"/api/demo/counters/{c1}/takeover")  # idempotent
+    assert r.json()["taken_over"] == [c1]
+    r = await client.post(f"/api/demo/counters/{c2}/takeover")
+    assert sorted(r.json()["taken_over"]) == sorted([c1, c2])
+    assert sorted((await _biz(session, b["id"])).settings["sim"]["taken_over"]) == sorted([c1, c2])
+
+    r = await client.post(f"/api/demo/counters/{c1}/handback")
+    assert r.status_code == 200 and r.json()["taken_over"] == [c2]
+    r = await client.post(f"/api/demo/counters/{c1}/handback")  # not taken over: no-op
+    assert r.status_code == 200 and r.json()["taken_over"] == [c2]
+    assert (await _biz(session, b["id"])).settings["sim"]["taken_over"] == [c2]
