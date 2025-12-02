@@ -80,3 +80,109 @@ def arrivals(rng: random.Random, tick_s: float = 30.0, rate_per_min: float = 0.3
         k += 1
         p *= rng.random()
     return k
+
+
+async def run_tick(
+    session: AsyncSession, biz: Business, clock: Clock, rng: random.Random, first: bool = False
+) -> list[tuple[uuid.UUID, str]]:
+    """One simulator step on `biz` at the business (simulated) clock. Does not commit.
+
+    Each operation runs in its own savepoint: a QueueError (e.g. a visitor acted on the same
+    ticket or counter concurrently) rolls back only that step and the tick carries on.
+    Returns the (queue_id, event_type) pairs to publish after commit.
+
+    `first` (the tick right after Run) always brings at least one walk-in, so pressing Run
+    visibly changes the queue at once instead of waiting on the first Poisson arrival.
+    """
+    pairs: list[tuple[uuid.UUID, str]] = []
+    now = clock.now()
+    # A rolled-back savepoint expires ORM state (lazy loads are not allowed under asyncio),
+    # so everything used across steps is captured as plain values first.
+    biz_id = biz.id
+    taken_over = set((biz.settings.get("sim") or {}).get("taken_over") or [])
+    queue_id = (await ops.get_or_create_today_queue(session, biz, clock)).id
+    services = (
+        await session.execute(
+            select(Service.id, Service.default_duration_s, Service.is_active)
+            .where(Service.business_id == biz_id)
+            .order_by(Service.prefix)
+        )
+    ).all()
+    defaults: dict[uuid.UUID, int] = {sid: d for sid, d, _ in services}
+    service_ids = [sid for sid, _, active in services if active]
+    # Only tickets the simulator created (sandbox start, arrivals) may no-show or cancel; a
+    # visitor's own ticket is still called, started and finished on its fate's timings.
+    sim_tickets: set[uuid.UUID] = set(
+        await session.scalars(
+            select(QueueEvent.ticket_id).where(
+                QueueEvent.queue_id == queue_id,
+                QueueEvent.type == "joined",
+                QueueEvent.actor == ACTOR,
+                QueueEvent.ticket_id.is_not(None),
+            )
+        )
+    )
+
+    # 1. cancellations of waiting tickets whose patience ran out
+    waiting = (
+        await session.execute(
+            select(Ticket.token, Ticket.id, Ticket.service_id, Ticket.joined_at)
+            .where(Ticket.queue_id == queue_id, Ticket.status == TicketStatus.WAITING)
+            .order_by(Ticket.position_key)
+        )
+    ).all()
+    for token, tid, sid, joined_at in waiting:
+        if tid not in sim_tickets:
+            continue
+        after = fate(tid, _default(defaults, sid)).cancel_after_s
+        if after is None or (now - joined_at).total_seconds() < after:
+            continue
+        try:
+            async with session.begin_nested():
+                await ops.cancel_by_token(session, token, clock, ACTOR)
+        except QueueError as exc:
+            log.info("sim: cancel of ticket %s skipped (%s)", tid, exc.code)
+            continue
+        pairs.append((queue_id, "cancelled"))
+
+    # 2. arrivals
+    count = arrivals(rng)
+    for _ in range(max(count, 1) if first else count):
+        if not service_ids:
+            break
+        sid = rng.choice(service_ids)
+        name = rng.choice(NAMES)
+        try:
+            async with session.begin_nested():
+                await ops.join_queue(session, biz, sid, name, None, clock, actor=ACTOR)
+        except QueueClosed:
+            break
+        except QueueError as exc:
+            log.info("sim: arrival skipped (%s)", exc.code)
+            await session.refresh(biz)
+            continue
+        pairs.append((queue_id, "joined"))
+
+    # 3. counters, in a fixed order (by name) so lock order is stable across ticks
+    counter_ids = (
+        await session.scalars(
+            select(Counter.id)
+            .where(Counter.business_id == biz_id, Counter.status == CounterStatus.OPEN)
+            .order_by(Counter.name, Counter.id)
+        )
+    ).all()
+    for cid in counter_ids:
+        if str(cid) in taken_over:
+            continue
+        counter = await session.get(Counter, cid, populate_existing=True)
+        if counter is None or counter.status != CounterStatus.OPEN:
+            continue
+        try:
+            async with session.begin_nested():
+                event = await _step(session, counter, clock, defaults, sim_tickets)
+        except QueueError as exc:
+            log.info("sim: counter %s skipped this tick (%s)", cid, exc.code)
+            continue
+        if event is not None:
+            pairs.append((queue_id, event))
+    return pairs
