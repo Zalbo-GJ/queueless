@@ -268,3 +268,29 @@ async def test_state_exact_keys(client: httpx.AsyncClient, clock: FixedClock) ->
 class _BrokenScheduler:
     async def enqueue(self, job: str, *args: str, **kw: Any) -> None:
         raise ConnectionError("redis down")
+
+
+@pytest.mark.usefixtures("demo_on")
+async def test_start_with_failing_scheduler_stays_paused(
+    app: FastAPI, client: httpx.AsyncClient, clock: FixedClock, session: AsyncSession
+) -> None:
+    b = await _open_demo(client)
+    app.dependency_overrides[get_scheduler] = lambda: _BrokenScheduler()
+    try:
+        with pytest.raises(ConnectionError):
+            await client.post("/api/demo/simulation", json={"running": True})
+    finally:
+        app.dependency_overrides.pop(get_scheduler, None)
+    sim = (await _biz(session, b["id"])).settings["sim"]
+    assert sim["running"] is False and sim["generation"] == 0
+    assert (await client.get("/api/demo/state")).json()["running"] is False
+
+    rec = RecordingScheduler()
+    app.dependency_overrides[get_scheduler] = lambda: rec
+    try:
+        r = await client.post("/api/demo/simulation", json={"running": True})
+    finally:
+        app.dependency_overrides.pop(get_scheduler, None)
+    assert r.status_code == 200 and r.json()["running"] is True
+    assert (await _biz(session, b["id"])).settings["sim"]["generation"] == 1
+    assert rec.calls == [("sim_tick", (b["id"], "1"), 0.0, f"sim:{b['id']}:1:0")]
