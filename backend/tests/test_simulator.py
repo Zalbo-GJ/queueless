@@ -230,3 +230,21 @@ async def test_arrivals_join(
     )
     assert len(new) == 17
     assert all(t.phone is None for t in new)
+
+
+async def test_first_tick_always_brings_a_walk_in(
+    session: AsyncSession, plain: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pressing Run changes the queue at once, even when the Poisson draw is zero."""
+    monkeypatch.setattr(sim, "arrivals", lambda _rng, *a, **k: 0)
+    biz, real = await _sandbox(session)
+    await session.refresh(biz)
+    pairs = await run_tick(session, biz, business_clock(real, biz), random.Random(0), first=True)
+    await session.commit()
+    assert [e for _, e in pairs].count("joined") == 1
+    # later ticks follow the draw
+    assert [e for _, e in await _tick(session, biz, real)].count("joined") == 0
+
+
+def _sched_ticks(sched: RecordingScheduler) -> list[Any]:
+    return [c for c in sched.calls if c[0] == "sim_tick"]
