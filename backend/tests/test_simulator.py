@@ -94,3 +94,10 @@ def test_fate_rates() -> None:
         assert 0.6 * 720 <= d <= 1.4 * 720 or 2.5 * 0.6 * 720 <= d <= 2.5 * 1.4 * 720
         assert 20 <= f.start_delay_s <= 90
         assert f.cancel_after_s is None or 300 <= f.cancel_after_s <= 1800
+
+
+def test_arrivals_mean() -> None:
+    rng = random.Random(7)
+    mean = sum(arrivals(rng) for _ in range(20000)) / 20000
+    assert abs(mean - 0.15) < 0.02
+    assert TICK_REAL_S == 3.0
