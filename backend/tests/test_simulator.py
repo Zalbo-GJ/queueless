@@ -457,3 +457,31 @@ async def test_malformed_sim_settings_stops(
     sched, pub = RecordingScheduler(), FakePublisher()
     await sim_tick(_ctx(sessionmaker, real, sched, pub), str(biz.id), "1", "0")
     assert sched.calls == [] and pub.calls == []
+
+
+async def test_tick_rng_seeded_by_generation(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    plain: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.timers.jobs as jobs
+
+    draws: list[float] = []
+
+    async def spy(_s: Any, _b: Any, _c: Any, rng: random.Random, **_k: Any) -> list[Any]:
+        draws.append(rng.random())
+        return []
+
+    monkeypatch.setattr(jobs, "run_tick", spy)
+    biz, real = await _sandbox(session, generation=1)
+    sched, pub = RecordingScheduler(), FakePublisher()
+    await sim_tick(_ctx(sessionmaker, real, sched, pub), str(biz.id), "1", "0")
+    biz.settings = {**biz.settings, "sim": {**biz.settings["sim"], "generation": 2}}
+    await session.commit()
+    await sim_tick(_ctx(sessionmaker, real, sched, pub), str(biz.id), "2", "0")
+    assert draws == [
+        random.Random(f"{biz.id}:1:0").random(),
+        random.Random(f"{biz.id}:2:0").random(),
+    ]
+    assert draws[0] != draws[1]
