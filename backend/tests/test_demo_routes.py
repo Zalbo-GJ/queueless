@@ -115,3 +115,9 @@ async def test_pause_sets_running_false(
     r = await client.post("/api/demo/simulation", json={"running": False})
     assert r.status_code == 200 and r.json()["running"] is False
     assert len(sched.calls) == 1
+
+
+@pytest.mark.usefixtures("demo_on")
+async def test_simulation_body_validated(client: httpx.AsyncClient, clock: FixedClock) -> None:
+    await _open_demo(client)
+    assert (await client.post("/api/demo/simulation", json={})).status_code == 422
