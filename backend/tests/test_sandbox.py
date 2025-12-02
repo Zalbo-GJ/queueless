@@ -131,3 +131,18 @@ async def test_sandbox_shape(session: AsyncSession) -> None:
     assert date(2026, 11, 21) not in set(past)
     assert min(past) == date(2026, 11, 6) and max(past) == date(2026, 11, 19)
     assert all(t.phone is None for t in tickets)
+
+
+async def test_sandbox_history_present(
+    client: httpx.AsyncClient,
+    demo_on: None,  # noqa: F811
+    clock: FixedClock,
+) -> None:
+    assert (await client.post("/api/auth/demo")).status_code == 201
+    sim_date = datetime(2026, 11, 23, tzinfo=UTC).date()  # clock fixture: Monday 10:00
+    r = await client.get(
+        "/api/dashboard",
+        params={"from": str(sim_date - timedelta(days=6)), "to": str(sim_date)},
+    )
+    assert r.status_code == 200
+    assert r.json()["kpis"]["served"] > 0
