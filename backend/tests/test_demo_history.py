@@ -69,3 +69,76 @@ async def test_history_is_deterministic(
         results.append((n, await _summary(session, biz)))
     assert results[0][0] == results[1][0] > 400
     assert results[0][1] == results[1][1]
+
+
+async def test_history_shape(
+    session: AsyncSession, make_owner: MakeAccount, clock: FixedClock
+) -> None:
+    biz, services, counters, uid = await _setup(session, make_owner, "o@t.dev", "b")
+    await seed_history(session, biz, services, counters, uid, clock)
+    today = local_date(biz.timezone, clock.now())
+
+    queues = (
+        (await session.execute(select(Queue).where(Queue.business_id == biz.id))).scalars().all()
+    )
+    assert len(queues) == 14
+    assert all(
+        q.date < today and q.date >= today - timedelta(days=14) and not q.is_open for q in queues
+    )
+
+    tickets = (
+        (await session.execute(select(Ticket).join(Queue).where(Queue.business_id == biz.id)))
+        .scalars()
+        .all()
+    )
+    statuses = {t.status for t in tickets}
+    assert statuses == {TicketStatus.DONE, TicketStatus.NO_SHOW, TicketStatus.CANCELLED}
+    for t in tickets:
+        if t.status == TicketStatus.DONE:
+            assert t.called_at and t.started_at and t.finished_at
+            assert t.joined_at < t.called_at <= t.started_at < t.finished_at
+            assert t.served_by_user_id == uid and t.counter_id is not None
+        assert t.display_code[1:2] == "-" and len(t.display_code) == 5
+
+    # no overlap on one counter; counter serves the ticket's service; unique codes per queue
+    links = set(
+        (await session.execute(select(CounterService.counter_id, CounterService.service_id))).all()
+    )
+    by_counter: dict[uuid.UUID, list[tuple[datetime, datetime]]] = {}
+    for t in tickets:
+        if t.called_at:
+            assert t.counter_id is not None and (t.counter_id, t.service_id) in links
+            end = t.finished_at or (t.called_at + timedelta(seconds=180))
+            by_counter.setdefault(t.counter_id, []).append((t.called_at, end))
+    for spans in by_counter.values():
+        spans.sort()
+        for (_, e1), (s2, _) in zip(spans, spans[1:], strict=False):
+            assert e1 <= s2
+    codes = [(t.queue_id, t.display_code) for t in tickets]
+    assert len(codes) == len(set(codes))
+
+    called_ids = {t.id for t in tickets if t.called_at}
+    counts = dict(
+        (
+            await session.execute(
+                select(QueueEvent.ticket_id, func.count())
+                .where(QueueEvent.type == "called")
+                .group_by(QueueEvent.ticket_id)
+            )
+        ).all()
+    )
+    assert set(counts) == called_ids and set(counts.values()) == {1}
+    ev = (
+        await session.execute(
+            select(QueueEvent.created_at).where(
+                QueueEvent.ticket_id == next(t.id for t in tickets if t.called_at),
+                QueueEvent.type == "called",
+            )
+        )
+    ).scalar_one()
+    assert ev == next(t.called_at for t in tickets if t.called_at)
+
+    for s in services:
+        await session.refresh(s)
+        assert s.completions_count > 5
+        assert s.ewma_mean_s is not None
