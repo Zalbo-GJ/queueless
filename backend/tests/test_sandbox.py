@@ -146,3 +146,9 @@ async def test_sandbox_history_present(
     )
     assert r.status_code == 200
     assert r.json()["kpis"]["served"] > 0
+
+
+async def test_sandbox_real_anchor(session: AsyncSession) -> None:
+    real = FixedClock(datetime(2026, 11, 23, 10, 0, tzinfo=UTC))
+    _, biz = await create_sandbox(session, real)
+    assert biz.settings["sim"]["real_anchor"] == real.now().isoformat()
