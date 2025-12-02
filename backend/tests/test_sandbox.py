@@ -394,3 +394,22 @@ async def test_expire_sandboxes_job_and_cron(
     assert expire_sandboxes_job in WorkerSettings.functions
     crons = [c for c in WorkerSettings.cron_jobs if c.coroutine is expire_sandboxes_job]
     assert len(crons) == 1 and crons[0].second == 10 and crons[0].minute is None
+
+
+async def test_seeded_predictions_match_seeded_waits(session: AsyncSession) -> None:
+    """The three customers already served at 10:00 were predicted to wait about that long, so a
+    fresh sandbox's Today accuracy is not 0% within range."""
+    _, biz = await create_sandbox(session, FixedClock(datetime(2026, 11, 23, 10, 0, tzinfo=UTC)))
+    q = await session.scalar(select(Queue).where(Queue.business_id == biz.id, Queue.is_open))
+    assert q is not None
+    called = (
+        await session.scalars(
+            select(Ticket).where(Ticket.queue_id == q.id, Ticket.called_at.is_not(None))
+        )
+    ).all()
+    assert len(called) == 3
+    for t in called:
+        assert t.called_at is not None
+        assert t.predicted_p10_s is not None and t.predicted_p90_s is not None
+        actual = (t.called_at - t.joined_at).total_seconds()
+        assert t.predicted_p10_s <= actual <= t.predicted_p90_s
