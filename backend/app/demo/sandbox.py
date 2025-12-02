@@ -151,3 +151,89 @@ async def create_sandbox(
         await ops.call_next(session, counter, "sim", now_clock)
         await ops.start_service(session, counter, "sim", now_clock)
     return user, biz
+
+
+async def _join_all(
+    session: AsyncSession, biz: Business, services: list[Service], start: datetime
+) -> list[Ticket]:
+    """The 15 initial joins in bulk: what `ops.join_queue` stores, minus its per-join queries.
+
+    Same numbering (per service, from 1), display codes, position keys, JOINED event and
+    in-app notification; predictions are computed once, after all tickets exist.
+    """
+    join_clock = FixedClock(start)
+    queue = await ops.get_or_create_today_queue(session, biz, join_clock)
+    step = JOIN_SPAN.total_seconds() / len(JOINS)
+    numbers: dict[uuid.UUID, int] = defaultdict(int)
+    tickets: list[Ticket] = []
+    events: list[QueueEvent] = []
+    notes: list[Notification] = []
+    for svc_idx, name in zip(JOINS, CUSTOMERS, strict=True):
+        svc = services[svc_idx]
+        now = join_clock.now()
+        numbers[svc.id] += 1
+        t = Ticket(
+            id=uuid.uuid4(),
+            queue_id=queue.id,
+            service_id=svc.id,
+            number=numbers[svc.id],
+            display_code=display_code(svc.prefix, numbers[svc.id]),
+            token=secrets.token_urlsafe(16),
+            customer_name=name,
+            phone=None,
+            status=TicketStatus.WAITING,
+            position_key=key_for_join(now),
+            joined_at=now,
+            skip_count=0,
+        )
+        tickets.append(t)
+        events.append(
+            QueueEvent(
+                queue_id=queue.id,
+                ticket_id=t.id,
+                type="joined",
+                payload={},
+                actor="sim",
+                created_at=now,
+            )
+        )
+        notes.append(
+            Notification(
+                id=uuid.uuid4(),
+                ticket_id=t.id,
+                kind=NotificationKind.JOINED,
+                dedupe_key="joined",
+                text=message(NotificationKind.JOINED, service=svc.name, code=t.display_code),
+                channel=NotificationChannel.IN_APP,
+                status=NotificationStatus.SENT,
+                sent_at=now,
+                created_at=now,
+            )
+        )
+        join_clock.advance(step)
+    session.add_all(
+        [
+            *tickets,
+            *(
+                TicketCounter(queue_id=queue.id, service_id=sid, last_number=n)
+                for sid, n in numbers.items()
+            ),
+        ]
+    )
+    await session.flush()
+    # Each ticket gets the prediction it would have had when it joined (only the earlier
+    # tickets ahead of it), computed in memory from one load of the queue inputs.
+    states, waiting, stats = await load_inputs(session, queue.id)
+    # The story: every counter was busy with earlier customers until 10:00, which is when the
+    # first three of these are called. Predict with that, so the stored predictions agree with
+    # the waits that follow (idle counters would predict ~0 min and wreck the accuracy chart).
+    states = [_busy_until(c, start + JOIN_SPAN, stats) for c in states]
+    for i, t in enumerate(tickets):
+        eta = predict_queue(t.joined_at, states, waiting[: i + 1], stats).get(t.id)
+        if eta is not None:
+            t.predicted_wait_s = eta.p50_s
+            t.predicted_p10_s = eta.p10_s
+            t.predicted_p90_s = eta.p90_s
+    session.add_all([*events, *notes])
+    await session.flush()
+    return tickets
