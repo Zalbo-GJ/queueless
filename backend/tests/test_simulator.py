@@ -280,3 +280,12 @@ async def test_not_running_stops(
     assert sched.calls == [] and pub.calls == []
     c1 = (await _counters(session, biz))[0]
     assert c1.current_ticket_id is None
+
+
+async def test_deleted_business_stops(
+    sessionmaker: async_sessionmaker[AsyncSession], plain: None
+) -> None:
+    sched, pub = RecordingScheduler(), FakePublisher()
+    real = FixedClock(datetime.now(UTC))
+    await sim_tick(_ctx(sessionmaker, real, sched, pub), str(uuid.uuid4()), "1", "0")
+    assert sched.calls == [] and pub.calls == []
