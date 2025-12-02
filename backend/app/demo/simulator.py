@@ -186,3 +186,51 @@ async def run_tick(
         if event is not None:
             pairs.append((queue_id, event))
     return pairs
+
+
+def _default(defaults: dict[uuid.UUID, int], service_id: uuid.UUID) -> int:
+    return max(MIN_DEFAULT_S, defaults.get(service_id, MIN_DEFAULT_S))
+
+
+async def _step(
+    session: AsyncSession,
+    counter: Counter,
+    clock: Clock,
+    defaults: dict[uuid.UUID, int],
+    sim_tickets: set[uuid.UUID],
+) -> str | None:
+    """Move one counter one step; returns the event type, or None if nothing was due.
+
+    The counter is locked first (the order staff operations use), so the ticket whose fate
+    is evaluated is still the counter's current ticket when Start / Finish runs.
+    """
+    counter = await ops._lock_counter(session, counter)
+    if counter.current_ticket_id is None:
+        called = await ops.call_next(session, counter, ACTOR, clock)
+        return None if called is None else "called"
+    ticket = await session.get(Ticket, counter.current_ticket_id, populate_existing=True)
+    if ticket is None:
+        return None
+    f = fate(ticket.id, _default(defaults, ticket.service_id))
+    now = clock.now()
+    if ticket.status == TicketStatus.CALLED and ticket.called_at is not None:
+        no_show = f.no_show and ticket.id in sim_tickets
+        if no_show or (now - ticket.called_at).total_seconds() < f.start_delay_s:
+            return None
+        await _expect_current(session, counter, ticket.id)
+        await ops.start_service(session, counter, ACTOR, clock)
+        return "started"
+    if ticket.status == TicketStatus.SERVING and ticket.started_at is not None:
+        if (now - ticket.started_at).total_seconds() < f.duration_s:
+            return None
+        await _expect_current(session, counter, ticket.id)
+        await ops.finish_service(session, counter, ACTOR, clock)
+        return "finished"
+    return None
+
+
+async def _expect_current(session: AsyncSession, counter: Counter, ticket_id: uuid.UUID) -> None:
+    """Re-check under the counter lock that the evaluated ticket is still current."""
+    locked = await ops._lock_counter(session, counter)
+    if locked.current_ticket_id != ticket_id:
+        raise Conflict("sim_stale_ticket")
