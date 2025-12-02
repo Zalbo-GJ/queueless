@@ -116,3 +116,36 @@ async def test_tick_idle_counter_calls(session: AsyncSession, plain: None) -> No
     ).one()
     assert ev.actor == "sim"
     assert pairs == [(t.queue_id, "called")]
+
+
+async def test_tick_starts_after_delay_and_finishes_after_duration(
+    session: AsyncSession, plain: None
+) -> None:
+    biz, real = await _sandbox(session)
+    c1 = await _idle_counter_1(session, biz, real)
+    await _tick(session, biz, real)
+    t = await _current(session, c1)
+    assert t is not None and t.status == TicketStatus.CALLED
+    tid = t.id
+
+    real.advance(2)  # 20 sim s < 30 s start delay
+    await _tick(session, biz, real)
+    t = await _current(session, c1)
+    assert t is not None and t.id == tid and t.status == TicketStatus.CALLED
+
+    real.advance(2)  # 40 sim s
+    pairs = await _tick(session, biz, real)
+    t = await _current(session, c1)
+    assert t is not None and t.id == tid and t.status == TicketStatus.SERVING
+    assert (t.queue_id, "started") in pairs
+
+    real.advance(50)  # 500 sim s of a 600 s service
+    await _tick(session, biz, real)
+    t = await _current(session, c1)
+    assert t is not None and t.id == tid and t.status == TicketStatus.SERVING
+
+    real.advance(11)  # 610 sim s
+    pairs = await _tick(session, biz, real)
+    done = await session.get(Ticket, tid, populate_existing=True)
+    assert done is not None and done.status == TicketStatus.DONE
+    assert (done.queue_id, "finished") in pairs
