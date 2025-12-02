@@ -446,3 +446,14 @@ async def test_failing_tick_backs_off_and_resets(
         3.0,
         f"sim:{biz.id}:1:3",
     )
+
+
+async def test_malformed_sim_settings_stops(
+    session: AsyncSession, sessionmaker: async_sessionmaker[AsyncSession], plain: None
+) -> None:
+    biz, real = await _sandbox(session)
+    biz.settings = {**biz.settings, "sim": {**biz.settings["sim"], "scale": 0}}
+    await session.commit()
+    sched, pub = RecordingScheduler(), FakePublisher()
+    await sim_tick(_ctx(sessionmaker, real, sched, pub), str(biz.id), "1", "0")
+    assert sched.calls == [] and pub.calls == []
