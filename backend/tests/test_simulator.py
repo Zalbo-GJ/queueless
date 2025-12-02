@@ -289,3 +289,13 @@ async def test_deleted_business_stops(
     real = FixedClock(datetime.now(UTC))
     await sim_tick(_ctx(sessionmaker, real, sched, pub), str(uuid.uuid4()), "1", "0")
     assert sched.calls == [] and pub.calls == []
+
+
+async def test_expired_sandbox_stops(
+    session: AsyncSession, sessionmaker: async_sessionmaker[AsyncSession], plain: None
+) -> None:
+    biz, real = await _sandbox(session)
+    real.advance(60 * 60 + 1)
+    sched, pub = RecordingScheduler(), FakePublisher()
+    await sim_tick(_ctx(sessionmaker, real, sched, pub), str(biz.id), "1", "0")
+    assert sched.calls == [] and pub.calls == []
