@@ -306,3 +306,62 @@ async def _delete_sandbox(session: AsyncSession, bid: uuid.UUID) -> bool:
             )
         )
     return True
+
+
+def _busy_until(
+    c: CounterState, free_at: datetime, stats: dict[uuid.UUID, ServiceStats]
+) -> CounterState:
+    """`c` busy with one of its services, freeing up at `free_at` by the estimator's mean."""
+    sid = min((s for s in c.service_ids if s in stats), default=None)
+    if sid is None or not c.is_open:
+        return c
+    return replace(
+        c, busy_service_id=sid, busy_since=free_at - timedelta(seconds=stats[sid].mean_s)
+    )
+
+
+def owner_key(secret: str, ip: str) -> str:
+    """Opaque per-visitor key for the 1-sandbox-per-IP cap; the IP itself is never stored."""
+    return hmac.new(secret.encode(), f"sandbox:{ip}".encode(), hashlib.sha256).hexdigest()
+
+
+def _live(real_now: datetime) -> Any:
+    return (Business.is_demo.is_(True), Business.created_at > real_now - SANDBOX_TTL)
+
+
+async def find_live_sandbox(
+    session: AsyncSession, owner: str, real_now: datetime
+) -> tuple[User, Business] | None:
+    """The unexpired sandbox this visitor already owns, with its owner user, if any."""
+    row = (
+        await session.execute(
+            select(User, Business)
+            .join(Membership, Membership.user_id == User.id)
+            .join(Business, Business.id == Membership.business_id)
+            .where(
+                *_live(real_now),
+                Membership.role == Role.OWNER,
+                Business.settings["sim"]["owner"].as_string() == owner,
+            )
+            .order_by(Business.created_at.desc())
+            .limit(1)
+        )
+    ).first()
+    return (row[0], row[1]) if row else None
+
+
+async def make_room(session: AsyncSession, real_now: datetime, cap: int) -> int:
+    """Delete the oldest live sandboxes until fewer than `cap` remain. Commits each delete."""
+    ids = list(
+        await session.scalars(
+            select(Business.id).where(*_live(real_now)).order_by(Business.created_at)
+        )
+    )
+    deleted = 0
+    for bid in ids[: max(0, len(ids) - cap + 1)]:
+        if await _delete_sandbox(session, bid):
+            await session.commit()
+            deleted += 1
+        else:
+            await session.rollback()
+    return deleted
