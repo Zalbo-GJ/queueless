@@ -301,3 +301,39 @@ async def test_delete_expired_sandbox_with_live_rows(session: AsyncSession, biz:
     assert await session.get(User, young_user) is not None
     assert await session.get(Business, normal_id) is not None
     assert await delete_expired_sandboxes(session, real_now) == 0
+
+
+async def test_delete_expired_removes_orphaned_members_only(
+    session: AsyncSession, make_staff: Any, biz: Business
+) -> None:
+    real_now = datetime.now(UTC)
+    old = await _aged_sandbox(session, real_now, timedelta(minutes=90))
+    old_id = old.id
+    (owner,) = await _membership_users(session, old_id)
+    # staff only in the sandbox: orphaned by the deletion, so deleted too
+    lone = await make_staff(business_id=old_id, email="lone@test.dev")
+    # staff also in another business: survives
+    shared = await make_staff(business_id=old_id, email="shared@test.dev")
+    session.add(Membership(user_id=shared.user_id, business_id=biz.id, role=Role.STAFF))
+    # a demo-domain user who still belongs to another business: survives
+    demo_user = User(email=f"demo-keep{sb.DEMO_EMAIL_DOMAIN}", password_hash="x")
+    session.add(demo_user)
+    await session.flush()
+    session.add_all(
+        [
+            Membership(user_id=demo_user.id, business_id=old_id, role=Role.STAFF),
+            Membership(user_id=demo_user.id, business_id=biz.id, role=Role.STAFF),
+        ]
+    )
+    biz.created_at = real_now - timedelta(days=3)  # an old normal business is never touched
+    await session.commit()
+    demo_user_id, normal_id = demo_user.id, biz.id
+
+    assert await delete_expired_sandboxes(session, real_now) == 1
+    session.expunge_all()
+    assert await session.get(User, owner) is None
+    assert await session.get(User, lone.user_id) is None
+    assert await session.get(User, shared.user_id) is not None
+    assert await session.get(User, demo_user_id) is not None
+    assert await session.get(Business, normal_id) is not None
+    assert await _count(session, Membership, Membership.business_id == normal_id) == 2
