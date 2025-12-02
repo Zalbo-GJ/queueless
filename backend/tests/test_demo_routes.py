@@ -173,3 +173,27 @@ async def test_non_sandbox_404(owner_client: httpx.AsyncClient, clock: FixedCloc
 
 async def test_demo_routes_require_login(client: httpx.AsyncClient) -> None:
     assert (await client.get("/api/demo/state")).status_code == 401
+
+
+@pytest.mark.usefixtures("demo_on")
+async def test_console_rejects_simulated_counter(
+    client: httpx.AsyncClient,
+    clock: FixedClock,
+    sched: RecordingScheduler,
+) -> None:
+    await _open_demo(client)
+    c1, c2, _ = await _counter_ids(client)
+    # paused: the visitor may drive every counter
+    assert (await client.post(f"/api/console/counters/{c2}/finish")).status_code == 200
+
+    await client.post("/api/demo/simulation", json={"running": True})
+    r = await client.post(f"/api/console/counters/{c1}/finish")
+    assert r.status_code == 409 and r.json() == {"detail": "simulated_counter"}
+
+    await client.post(f"/api/demo/counters/{c1}/takeover")
+    r = await client.post(f"/api/console/counters/{c1}/finish")
+    assert r.status_code == 200, r.text
+
+    await client.post(f"/api/demo/counters/{c1}/handback")
+    r = await client.post(f"/api/console/counters/{c1}/call-next")
+    assert r.status_code == 409 and r.json() == {"detail": "simulated_counter"}
