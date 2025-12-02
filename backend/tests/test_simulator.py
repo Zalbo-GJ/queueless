@@ -248,3 +248,23 @@ async def test_first_tick_always_brings_a_walk_in(
 
 def _sched_ticks(sched: RecordingScheduler) -> list[Any]:
     return [c for c in sched.calls if c[0] == "sim_tick"]
+
+
+async def test_generation_guard(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    plain: None,
+) -> None:
+    biz, real = await _sandbox(session, generation=2)
+    sched, pub = RecordingScheduler(), FakePublisher()
+    ctx = _ctx(sessionmaker, real, sched, pub)
+    await sim_tick(ctx, str(biz.id), "1", "4")
+    assert sched.calls == [] and pub.calls == []
+
+    await _idle_counter_1(session, biz, real)
+    await sim_tick(ctx, str(biz.id), "2", "4")
+    assert _sched_ticks(sched) == [
+        ("sim_tick", (str(biz.id), "2", "5", "0"), 3.0, f"sim:{biz.id}:2:5")
+    ]
+    assert len(pub.calls) == 1 and pub.calls[0][1] == "called"
+    assert ("process_queue", (str(pub.calls[0][0]),), 0.0, None) in sched.calls
