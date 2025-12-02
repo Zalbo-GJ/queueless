@@ -268,3 +268,36 @@ async def _membership_users(session: AsyncSession, biz_id: uuid.UUID) -> list[uu
 async def _count(session: AsyncSession, model: Any, *where: Any) -> int:
     n = await session.scalar(select(func.count()).select_from(model).where(*where))
     return int(n or 0)
+
+
+async def test_delete_expired_sandbox_with_live_rows(session: AsyncSession, biz: Business) -> None:
+    real_now = datetime.now(UTC)
+    old = await _aged_sandbox(session, real_now, timedelta(minutes=61))
+    young = await _aged_sandbox(session, real_now, timedelta(minutes=59))
+    await _live_rows(session, old)
+    old_id, young_id, normal_id = old.id, young.id, biz.id
+    (old_user,) = await _membership_users(session, old_id)
+    (young_user,) = await _membership_users(session, young_id)
+    old_queues = list(await session.scalars(select(Queue.id).where(Queue.business_id == old_id)))
+    assert await _count(session, Ticket, Ticket.queue_id.in_(old_queues)) > 0
+    assert await _count(session, QueueEvent, QueueEvent.queue_id.in_(old_queues)) > 0
+
+    assert await delete_expired_sandboxes(session, real_now) == 1
+    session.expunge_all()
+
+    assert await session.get(Business, old_id) is None
+    assert await session.get(User, old_user) is None
+    assert await _count(session, Ticket, Ticket.queue_id.in_(old_queues)) == 0
+    assert await _count(session, QueueEvent, QueueEvent.queue_id.in_(old_queues)) == 0
+    assert await _count(session, Queue, Queue.business_id == old_id) == 0
+    assert await _count(session, Counter, Counter.business_id == old_id) == 0
+    assert await _count(session, Service, Service.business_id == old_id) == 0
+    assert await _count(session, PushSubscription) == 0
+    assert (
+        await _count(session, Notification, Notification.channel == NotificationChannel.PUSH) == 0
+    )
+
+    assert await session.get(Business, young_id) is not None
+    assert await session.get(User, young_user) is not None
+    assert await session.get(Business, normal_id) is not None
+    assert await delete_expired_sandboxes(session, real_now) == 0
