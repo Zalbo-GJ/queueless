@@ -170,3 +170,26 @@ async def test_demo_is_fast(
     t0 = time.perf_counter()
     assert (await client.post("/api/auth/demo")).status_code == 201
     assert time.perf_counter() - t0 < 2.0
+
+
+async def test_history_predictions_are_mostly_but_not_always_in_range(
+    session: AsyncSession, make_owner: MakeAccount, clock: FixedClock
+) -> None:
+    # A dashboard that always says 100% looks fabricated: most actual waits fall inside the
+    # predicted p10-p90 range, some do not.
+    biz, services, counters, uid = await _setup(session, make_owner, "o@t.dev", "b")
+    await seed_history(session, biz, services, counters, uid, clock)
+    tickets = (
+        (await session.execute(select(Ticket).join(Queue).where(Queue.business_id == biz.id)))
+        .scalars()
+        .all()
+    )
+    called = [t for t in tickets if t.called_at]
+    assert all(t.predicted_p10_s is not None and t.predicted_p90_s is not None for t in called)
+    inside = [
+        t
+        for t in called
+        if t.predicted_p10_s <= (t.called_at - t.joined_at).total_seconds() <= t.predicted_p90_s  # type: ignore[operator]
+    ]
+    pct = 100 * len(inside) / len(called)
+    assert 75 <= pct <= 90, pct
