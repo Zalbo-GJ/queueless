@@ -80,3 +80,87 @@ async def _state(session: AsyncSession, biz: Business, base: Clock) -> DemoState
         expires_at=sandbox_expires_at(biz),
         counters=[DemoCounter(id=c.id, name=c.name) for c in counters],
     )
+
+
+async def _own_counter(session: AsyncSession, biz: Business, counter_id: uuid.UUID) -> Counter:
+    counter = await session.get(Counter, counter_id)
+    if counter is None or counter.business_id != biz.id:
+        raise NotFound()
+    return counter
+
+
+@router.get("/state")
+async def state(
+    m: Membership = Depends(current_membership),
+    session: AsyncSession = Depends(get_session),
+    clock: Clock = Depends(get_clock),
+) -> DemoState:
+    biz = await _sandbox(session, m)
+    return await _state(session, biz, clock)
+
+
+@router.post("/simulation")
+async def set_simulation(
+    body: SimulationIn,
+    m: Membership = Depends(current_membership),
+    session: AsyncSession = Depends(get_session),
+    clock: Clock = Depends(get_clock),
+    scheduler: Scheduler = Depends(get_scheduler),
+) -> DemoState:
+    biz = await _sandbox(session, m, lock=True)
+    sim = _sim(biz)
+    start: int | None = None
+    if body.running and not sim.get("running"):
+        start = int(sim.get("generation") or 0) + 1
+        _set_sim(biz, running=True, generation=start)
+    elif not body.running and sim.get("running"):
+        _set_sim(biz, running=False)
+    # starting while running (or pausing while paused) changes nothing: no second chain
+    out = await _state(session, biz, clock)
+    if start is not None:
+        # Enqueue before the commit, still holding the row FOR UPDATE: the first tick blocks
+        # on its FOR NO KEY UPDATE until we commit (and ends if the commit fails, seeing the
+        # old generation). If the enqueue raises, nothing is stored: running stays false and
+        # the visitor can simply press Run again.
+        bid = str(biz.id)
+        try:
+            await scheduler.enqueue("sim_tick", bid, str(start), job_id=f"sim:{bid}:{start}:0")
+        except Exception:
+            await session.rollback()
+            raise
+    await session.commit()
+    return out
+
+
+@router.post("/counters/{counter_id}/takeover")
+async def takeover(
+    counter_id: uuid.UUID,
+    m: Membership = Depends(current_membership),
+    session: AsyncSession = Depends(get_session),
+    clock: Clock = Depends(get_clock),
+) -> DemoState:
+    biz = await _sandbox(session, m, lock=True)
+    counter = await _own_counter(session, biz, counter_id)
+    taken = list(_sim(biz).get("taken_over") or [])
+    if str(counter.id) not in taken:
+        _set_sim(biz, taken_over=[*taken, str(counter.id)])
+    out = await _state(session, biz, clock)
+    await session.commit()
+    return out
+
+
+@router.post("/counters/{counter_id}/handback")
+async def handback(
+    counter_id: uuid.UUID,
+    m: Membership = Depends(current_membership),
+    session: AsyncSession = Depends(get_session),
+    clock: Clock = Depends(get_clock),
+) -> DemoState:
+    biz = await _sandbox(session, m, lock=True)
+    counter = await _own_counter(session, biz, counter_id)
+    taken = list(_sim(biz).get("taken_over") or [])
+    if str(counter.id) in taken:  # a counter that isn't taken over: no-op
+        _set_sim(biz, taken_over=[c for c in taken if c != str(counter.id)])
+    out = await _state(session, biz, clock)
+    await session.commit()
+    return out
