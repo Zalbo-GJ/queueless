@@ -76,3 +76,78 @@ def sim_anchor_for(real_now: datetime) -> datetime:
     while day.weekday() >= 5:
         day -= timedelta(days=1)
     return datetime.combine(day, SIM_START, tzinfo=UTC)
+
+
+def sandbox_expires_at(biz: Business) -> datetime:
+    return biz.created_at + SANDBOX_TTL
+
+
+async def create_sandbox(
+    session: AsyncSession, clock: Clock, owner: str | None = None
+) -> tuple[User, Business]:
+    """Build a sandbox: history, 12 waiting tickets and 3 busy counters. Does not commit.
+
+    `owner` (an opaque per-visitor key, see `owner_key`) lets a repeat click find it again.
+    """
+    real_now = clock.now()
+    sim_anchor = sim_anchor_for(real_now)
+    # random, never-shown password: the session cookie is the only way in. Hashing is slow,
+    # so it runs in a thread while the slug query does (the demo click must stay fast).
+    hashing = asyncio.create_task(asyncio.to_thread(hash_password, secrets.token_urlsafe(24)))
+    try:
+        slug = await _unique_slug(session, f"demo-city-{secrets.token_hex(3)}")
+        password_hash = await hashing
+    except BaseException:
+        hashing.cancel()
+        raise
+    # ids are pre-assigned so related rows go into the same flush (the models have no
+    # relationships, so flush order is by call: parents first)
+    user = User(
+        id=uuid.uuid4(),
+        email=f"demo-{secrets.token_hex(6)}{DEMO_EMAIL_DOMAIN}",
+        password_hash=password_hash,
+    )
+    biz = Business(
+        id=uuid.uuid4(),
+        slug=slug,
+        name=SANDBOX_NAME,
+        timezone=SANDBOX_TIMEZONE,
+        opening_hours=HOURS,
+        settings={
+            **DEFAULT_SETTINGS,
+            "sim": {**sim_settings(SANDBOX_SCALE, real_now, sim_anchor), "owner": owner},
+        },
+        is_demo=True,
+        # stamped from the injected clock so the 60-minute lifetime and the per-visitor
+        # lookup measure age on the same clock
+        created_at=real_now,
+    )
+    session.add_all([user, biz])
+    await session.flush()
+    biz_clock = business_clock(clock, biz)
+
+    services = [
+        Service(id=uuid.uuid4(), business_id=biz.id, name=n, prefix=p, default_duration_s=m * 60)
+        for n, p, m in SERVICES
+    ]
+    counters = [
+        Counter(id=uuid.uuid4(), business_id=biz.id, name=n, status=CounterStatus.OPEN)
+        for n, _ in COUNTERS
+    ]
+    session.add_all([Membership(user_id=user.id, business_id=biz.id, role=Role.OWNER)])
+    session.add_all([*services, *counters])
+    await session.flush()
+    for counter, (_, idxs) in zip(counters, COUNTERS, strict=True):
+        session.add_all(
+            CounterService(counter_id=counter.id, service_id=services[i].id) for i in idxs
+        )
+    await session.flush()
+    await seed_history(session, biz, services, counters, user.id, biz_clock)
+
+    # Joins are stamped over the 30 sim minutes before 10:00; the calls happen at 10:00.
+    await _join_all(session, biz, services, sim_anchor - JOIN_SPAN)
+    now_clock = FixedClock(sim_anchor)
+    for counter in counters:
+        await ops.call_next(session, counter, "sim", now_clock)
+        await ops.start_service(session, counter, "sim", now_clock)
+    return user, biz
