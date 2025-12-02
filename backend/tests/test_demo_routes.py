@@ -197,3 +197,10 @@ async def test_console_rejects_simulated_counter(
     await client.post(f"/api/demo/counters/{c1}/handback")
     r = await client.post(f"/api/console/counters/{c1}/call-next")
     assert r.status_code == 409 and r.json() == {"detail": "simulated_counter"}
+
+
+async def test_console_normal_business_unaffected(
+    staff_client: httpx.AsyncClient, seeded_biz: Seeded
+) -> None:
+    r = await staff_client.post(f"/api/console/counters/{seeded_biz.counter_id}/pause")
+    assert r.status_code == 200, r.text
