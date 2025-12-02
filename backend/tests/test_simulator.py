@@ -1,0 +1,79 @@
+import random
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+import app.demo.simulator as sim
+from app.clock import FixedClock, business_clock
+from app.demo.sandbox import create_sandbox
+from app.demo.simulator import TICK_REAL_S, Fate, arrivals, fate, run_tick
+from app.models import Business, Counter, Queue, QueueEvent, Service, Ticket, TicketStatus
+from app.queueing import operations as ops
+from app.timers.jobs import sim_tick
+from app.timers.scheduler import RecordingScheduler
+from tests.conftest import FakePublisher
+from tests.test_triggers import _ctx
+
+PLAIN = Fate(duration_s=600.0, start_delay_s=30.0, no_show=False, cancel_after_s=None)
+
+
+async def _sandbox(
+    session: AsyncSession, *, running: bool = True, generation: int = 1
+) -> tuple[Business, FixedClock]:
+    real = FixedClock(datetime.now(UTC))
+    _, biz = await create_sandbox(session, real)
+    biz.settings = {
+        **biz.settings,
+        "sim": {**biz.settings["sim"], "running": running, "generation": generation},
+    }
+    await session.commit()
+    return biz, real
+
+
+async def _counters(session: AsyncSession, biz: Business) -> list[Counter]:
+    return list(
+        await session.scalars(
+            select(Counter)
+            .where(Counter.business_id == biz.id)
+            .order_by(Counter.name)
+            .execution_options(populate_existing=True)
+        )
+    )
+
+
+async def _idle_counter_1(session: AsyncSession, biz: Business, real: FixedClock) -> Counter:
+    """Finish Counter 1's sandbox ticket so the counter is idle."""
+    c1 = (await _counters(session, biz))[0]
+    await ops.finish_service(session, c1, "user:x", business_clock(real, biz))
+    await session.commit()
+    return c1
+
+
+async def _current(session: AsyncSession, counter: Counter) -> Ticket | None:
+    await session.refresh(counter)
+    if counter.current_ticket_id is None:
+        return None
+    return await session.get(Ticket, counter.current_ticket_id, populate_existing=True)
+
+
+async def _tick(session: AsyncSession, biz: Business, real: FixedClock) -> list[Any]:
+    await session.refresh(biz)
+    pairs = await run_tick(session, biz, business_clock(real, biz), random.Random(0))
+    await session.commit()
+    return pairs
+
+
+@pytest.fixture
+def plain(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sim, "fate", lambda _id, _d: PLAIN)
+    monkeypatch.setattr(sim, "arrivals", lambda _rng, *a, **k: 0)
+
+
+def test_fate_deterministic() -> None:
+    tid = uuid.uuid4()
+    assert fate(tid, 720) == fate(tid, 720)
+    assert fate(tid, 720) != fate(uuid.uuid4(), 720)
