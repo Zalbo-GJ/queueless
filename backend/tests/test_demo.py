@@ -23,3 +23,30 @@ async def test_demo_is_off_by_default(client: httpx.AsyncClient) -> None:
     r = await client.post("/api/auth/demo")
     assert r.status_code == 404
     assert "ql_session" not in r.cookies
+
+
+async def test_demo_signs_in_to_a_ready_business(
+    client: httpx.AsyncClient, demo_on: None, clock: FixedClock
+) -> None:
+    assert (await client.get("/api/auth/demo")).json() == {"enabled": True}
+    r = await client.post("/api/auth/demo")
+    assert r.status_code == 201
+    assert "ql_session" in r.cookies
+
+    me = (await client.get("/api/auth/me")).json()
+    assert me["role"] == "owner"
+    assert me["must_change_password"] is False
+
+    snap = (await client.get("/api/console/snapshot")).json()
+    assert snap["is_open"] is True
+    assert [c["status"] for c in snap["counters"]] == ["open", "open", "open"]
+    assert [c["current"]["status"] for c in snap["counters"]] == ["serving"] * 3
+    assert len(snap["waiting"]) == 12
+
+    public = (await client.get(f"/api/public/businesses/{me['business']['slug']}")).json()
+    assert public["is_open"] is True
+    assert {s["name"] for s in public["services"]} == {
+        "Driving licence",
+        "Passports",
+        "General enquiries",
+    }
