@@ -249,3 +249,22 @@ async def test_public_views_have_demo(
         await session.scalars(select(Queue.id).where(Queue.business_id == seeded_biz.business_id))
     ).one()
     assert (await build_public_snapshot(session, nq, clock)).demo is None
+
+
+@pytest.mark.usefixtures("demo_on")
+async def test_state_exact_keys(client: httpx.AsyncClient, clock: FixedClock) -> None:
+    await _open_demo(client)
+    r = await client.get("/api/demo/state")
+    assert '"scale":10,' in r.text  # an int, not 10.0
+    state = r.json()
+    assert set(state) == {"sim_now", "scale", "running", "taken_over", "expires_at", "counters"}
+    assert type(state["scale"]) is int
+    assert all(set(c) == {"id", "name"} for c in state["counters"])
+    slug = (await client.get("/api/auth/me")).json()["business"]["slug"]
+    b = await client.get(f"/api/public/businesses/{slug}")
+    assert set(b.json()["demo"]) == {"sim_now", "scale"} and '"scale":10}' in b.text
+
+
+class _BrokenScheduler:
+    async def enqueue(self, job: str, *args: str, **kw: Any) -> None:
+        raise ConnectionError("redis down")
