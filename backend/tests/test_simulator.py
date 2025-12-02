@@ -268,3 +268,15 @@ async def test_generation_guard(
     ]
     assert len(pub.calls) == 1 and pub.calls[0][1] == "called"
     assert ("process_queue", (str(pub.calls[0][0]),), 0.0, None) in sched.calls
+
+
+async def test_not_running_stops(
+    session: AsyncSession, sessionmaker: async_sessionmaker[AsyncSession], plain: None
+) -> None:
+    biz, real = await _sandbox(session, running=False)
+    await _idle_counter_1(session, biz, real)
+    sched, pub = RecordingScheduler(), FakePublisher()
+    await sim_tick(_ctx(sessionmaker, real, sched, pub), str(biz.id), "1", "0")
+    assert sched.calls == [] and pub.calls == []
+    c1 = (await _counters(session, biz))[0]
+    assert c1.current_ticket_id is None
