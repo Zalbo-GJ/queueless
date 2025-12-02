@@ -237,3 +237,72 @@ async def _join_all(
     session.add_all([*events, *notes])
     await session.flush()
     return tickets
+
+
+async def delete_expired_sandboxes(session: AsyncSession, real_now: datetime) -> int:
+    """Delete every sandbox older than SANDBOX_TTL (real time) with all its rows.
+
+    Its members (collected before the business goes) are deleted too unless they still
+    belong to another business.
+
+    Each sandbox is its own transaction (committed or rolled back here), so one failure is
+    logged and the rest still go. A sandbox whose row is locked (a sim tick is running) is
+    skipped and retried by the next run. Returns how many were deleted.
+    """
+    ids = list(
+        await session.scalars(
+            select(Business.id).where(
+                Business.is_demo.is_(True), Business.created_at <= real_now - SANDBOX_TTL
+            )
+        )
+    )
+    await session.commit()  # end the read; each sandbox below is its own transaction
+    deleted = 0
+    for bid in ids:
+        try:
+            if await _delete_sandbox(session, bid):
+                await session.commit()
+                deleted += 1
+            else:
+                await session.rollback()
+        except Exception:
+            await session.rollback()
+            log.exception("delete_expired_sandboxes: failed for business %s", bid)
+    return deleted
+
+
+async def _delete_sandbox(session: AsyncSession, bid: uuid.UUID) -> bool:
+    """Delete one sandbox (no commit). False if its row is locked or already gone."""
+    # The business row first, like every sandbox writer; SKIP LOCKED so a running tick
+    # (FOR NO KEY UPDATE) is not waited on.
+    locked = (
+        await session.scalars(
+            select(Business.id)
+            .where(Business.id == bid, Business.is_demo.is_(True))
+            .with_for_update(skip_locked=True)
+        )
+    ).first()
+    if locked is None:
+        return False
+    user_ids = list(
+        await session.scalars(select(Membership.user_id).where(Membership.business_id == bid))
+    )
+    queue_ids = select(Queue.id).where(Queue.business_id == bid).scalar_subquery()
+    await session.execute(
+        update(Counter).where(Counter.business_id == bid).values(current_ticket_id=None)
+    )
+    await session.execute(delete(QueueEvent).where(QueueEvent.queue_id.in_(queue_ids)))
+    # notifications and push subscriptions cascade with their tickets
+    await session.execute(delete(Ticket).where(Ticket.queue_id.in_(queue_ids)))
+    # cascades services, counters (+ counter_services), queues (+ ticket_counters), memberships
+    await session.execute(delete(Business).where(Business.id == bid))
+    if user_ids:
+        # every former member (the demo owner and any staff the visitor added) left without
+        # a membership; users who still belong to another business survive
+        await session.execute(
+            delete(User).where(
+                User.id.in_(user_ids),
+                ~exists().where(Membership.user_id == User.id),
+            )
+        )
+    return True
