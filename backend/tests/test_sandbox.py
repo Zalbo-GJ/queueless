@@ -205,3 +205,66 @@ async def test_batched_joins_match_join_queue(
     _, ref = await create_sandbox(session, real)
     want = await stored(ref)
     assert got == want
+
+
+async def test_hash_task_cancelled_when_setup_fails(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    async def boom(*a: object, **k: object) -> str:
+        raise RuntimeError("slug failed")
+
+    monkeypatch.setattr(sb, "_unique_slug", boom)
+    before = asyncio.all_tasks()
+    with pytest.raises(RuntimeError):
+        await sb.create_sandbox(session, FixedClock(datetime(2026, 11, 23, 10, 0, tzinfo=UTC)))
+    await asyncio.sleep(0)
+    leftover = [t for t in asyncio.all_tasks() - before if not t.done()]
+    assert leftover == []
+
+
+async def _aged_sandbox(session: AsyncSession, real_now: datetime, age: timedelta) -> Business:
+    _, biz = await create_sandbox(session, FixedClock(real_now - age))
+    biz.created_at = real_now - age
+    await session.commit()
+    return biz
+
+
+async def _live_rows(session: AsyncSession, biz: Business) -> None:
+    """Push subscription + push notification on a serving ticket (on top of the seeded rows)."""
+    serving = (
+        await session.scalars(
+            select(Ticket)
+            .join(Queue, Queue.id == Ticket.queue_id)
+            .where(Queue.business_id == biz.id, Ticket.status == TicketStatus.SERVING)
+        )
+    ).first()
+    assert serving is not None
+    sub = PushSubscription(
+        ticket_id=serving.id, endpoint="https://push.test/x", p256dh="k", auth="a"
+    )
+    session.add(sub)
+    await session.flush()
+    session.add(
+        Notification(
+            ticket_id=serving.id,
+            kind=NotificationKind.YOUR_TURN,
+            dedupe_key="your_turn",
+            text="x",
+            channel=NotificationChannel.PUSH,
+            push_subscription_id=sub.id,
+        )
+    )
+    await session.commit()
+
+
+async def _membership_users(session: AsyncSession, biz_id: uuid.UUID) -> list[uuid.UUID]:
+    return list(
+        await session.scalars(select(Membership.user_id).where(Membership.business_id == biz_id))
+    )
+
+
+async def _count(session: AsyncSession, model: Any, *where: Any) -> int:
+    n = await session.scalar(select(func.count()).select_from(model).where(*where))
+    return int(n or 0)
