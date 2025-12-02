@@ -86,3 +86,23 @@ async def test_a_new_sandbox_once_the_old_one_expired(
     second = await client.post("/api/auth/demo")
     assert second.status_code == 201
     assert second.json()["business"]["slug"] != first["business"]["slug"]
+
+
+async def test_global_cap_deletes_the_oldest(
+    app: FastAPI,
+    client: httpx.AsyncClient,
+    demo_on: None,
+    clock: FixedClock,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(app.state.settings, "client_ip_header", "X-Test-IP")
+    monkeypatch.setattr(app.state.settings, "max_sandboxes", 2)
+    slugs = []
+    for i in range(3):
+        r = await client.post("/api/auth/demo", headers={"X-Test-IP": f"10.0.1.{i}"})
+        assert r.status_code == 201
+        slugs.append(r.json()["business"]["slug"])
+        clock.advance(60)
+    left = set(await session.scalars(select(Business.slug).where(Business.is_demo.is_(True))))
+    assert left == {slugs[1], slugs[2]}
