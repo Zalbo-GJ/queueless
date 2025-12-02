@@ -160,3 +160,13 @@ async def test_dashboard_full_after_demo(
     for k in ("avg_wait_s", "mae_s", "within_range_pct"):
         assert d["kpis"][k] is not None
     assert d["queue_length"]
+
+
+async def test_demo_is_fast(
+    client: httpx.AsyncClient,
+    demo_on: None,  # noqa: F811
+    clock: FixedClock,
+) -> None:
+    t0 = time.perf_counter()
+    assert (await client.post("/api/auth/demo")).status_code == 201
+    assert time.perf_counter() - t0 < 2.0
