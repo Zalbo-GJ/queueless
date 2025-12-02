@@ -183,3 +183,34 @@ async def test_taken_over_counter_untouched(session: AsyncSession, plain: None) 
     await session.commit()
     await _tick(session, biz, real)
     assert await _current(session, c1) is not None
+
+
+async def test_cancel_after_join(
+    session: AsyncSession, plain: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sim, "fate", lambda _id, _d: Fate(600.0, 30.0, False, 600.0))
+    biz, real = await _sandbox(session)
+    waiting = list(
+        await session.scalars(
+            select(Ticket)
+            .join(Queue, Queue.id == Ticket.queue_id)
+            .where(Queue.business_id == biz.id, Ticket.status == TicketStatus.WAITING)
+        )
+    )
+    assert len(waiting) == 12
+    sim_now = business_clock(real, biz).now()
+    due = {t.id for t in waiting if t.joined_at + timedelta(seconds=600) <= sim_now}
+    assert 0 < len(due) < 12  # joins span 09:30-10:00, so only the earlier ones are due
+    pairs = await _tick(session, biz, real)
+    for t in waiting:
+        await session.refresh(t)
+        assert (t.status == TicketStatus.CANCELLED) == (t.id in due)
+    assert sum(1 for _, e in pairs if e == "cancelled") == len(due)
+    actors = set(
+        await session.scalars(
+            select(QueueEvent.actor).where(
+                QueueEvent.type == "cancelled", QueueEvent.ticket_id.in_(due)
+            )
+        )
+    )
+    assert actors == {"sim"}
