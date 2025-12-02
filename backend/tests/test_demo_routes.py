@@ -294,3 +294,32 @@ async def test_start_with_failing_scheduler_stays_paused(
     assert r.status_code == 200 and r.json()["running"] is True
     assert (await _biz(session, b["id"])).settings["sim"]["generation"] == 1
     assert rec.calls == [("sim_tick", (b["id"], "1"), 0.0, f"sim:{b['id']}:1:0")]
+
+
+@pytest.mark.usefixtures("demo_on")
+async def test_patch_business_keeps_concurrent_sim_change(
+    client: httpx.AsyncClient,
+    clock: FixedClock,
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    b = await _open_demo(client)
+    bid = uuid.UUID(b["id"])
+    async with sessionmaker() as other:
+        # a concurrent Run holds the row FOR UPDATE and flips running...
+        held = (
+            await other.scalars(select(Business).where(Business.id == bid).with_for_update())
+        ).one()
+        held.settings = {**held.settings, "sim": {**held.settings["sim"], "running": True}}
+        await other.flush()
+        patch = asyncio.create_task(
+            client.patch("/api/business", json={"settings": {"skip_places": 4}})
+        )
+        await asyncio.sleep(0.5)
+        assert not patch.done()  # ...so the PATCH waits for the lock
+        await other.commit()
+    r = await patch
+    assert r.status_code == 200, r.text
+    settings = (await _biz(session, b["id"])).settings
+    assert settings["sim"]["running"] is True  # not overwritten by a stale read
+    assert settings["skip_places"] == 4
