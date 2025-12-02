@@ -372,3 +372,25 @@ async def test_delete_expired_skips_locked_and_isolates_failures(
 
     monkeypatch.setattr(sb, "_delete_sandbox", real_delete)
     assert await delete_expired_sandboxes(session, real_now) == 2
+
+
+async def test_expire_sandboxes_job_and_cron(
+    session: AsyncSession, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    from app.timers.jobs import expire_sandboxes_job
+    from app.timers.scheduler import RecordingScheduler
+    from app.worker import WorkerSettings
+    from tests.conftest import FakePublisher
+    from tests.test_triggers import _ctx
+
+    real_now = datetime.now(UTC)
+    old = await _aged_sandbox(session, real_now, timedelta(minutes=61))
+    old_id = old.id
+    ctx = _ctx(sessionmaker, FixedClock(real_now), RecordingScheduler(), FakePublisher())
+    await expire_sandboxes_job(ctx)
+    session.expunge_all()
+    assert await session.get(Business, old_id) is None
+
+    assert expire_sandboxes_job in WorkerSettings.functions
+    crons = [c for c in WorkerSettings.cron_jobs if c.coroutine is expire_sandboxes_job]
+    assert len(crons) == 1 and crons[0].second == 10 and crons[0].minute is None
