@@ -152,3 +152,56 @@ async def test_sandbox_real_anchor(session: AsyncSession) -> None:
     real = FixedClock(datetime(2026, 11, 23, 10, 0, tzinfo=UTC))
     _, biz = await create_sandbox(session, real)
     assert biz.settings["sim"]["real_anchor"] == real.now().isoformat()
+
+
+async def test_batched_joins_match_join_queue(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bulk join stores what ops.join_queue would: numbers, codes, keys, notifications."""
+    real = FixedClock(datetime(2026, 11, 23, 10, 0, tzinfo=UTC))
+
+    async def stored(biz: Business) -> list[tuple[object, ...]]:
+        q = await session.scalar(select(Queue).where(Queue.business_id == biz.id, Queue.is_open))
+        assert q is not None
+        rows = (
+            await session.scalars(
+                select(Ticket).where(Ticket.queue_id == q.id).order_by(Ticket.joined_at)
+            )
+        ).all()
+        notes = (
+            await session.scalars(
+                select(Notification.text).where(Notification.ticket_id.in_([t.id for t in rows]))
+            )
+        ).all()
+        return [
+            (
+                t.customer_name,
+                t.display_code,
+                t.number,
+                t.position_key,
+                t.joined_at,
+                t.skip_count,
+                # predictions differ on purpose: the bulk path predicts with counters busy
+                # until 10:00 (see test_seeded_predictions_match_seeded_waits)
+                t.predicted_wait_s is not None,
+            )
+            for t in rows
+        ] + [sorted(notes)]
+
+    _, bulk = await create_sandbox(session, real)
+    got = await stored(bulk)
+
+    async def via_join_queue(
+        session: AsyncSession, biz: Business, services: list[Service], start: datetime
+    ) -> list[Ticket]:
+        clock = FixedClock(start)
+        out = []
+        for idx, name in zip(JOINS, CUSTOMERS, strict=True):
+            out.append(await ops.join_queue(session, biz, services[idx].id, name, None, clock))
+            clock.advance(JOIN_SPAN.total_seconds() / len(JOINS))
+        return out
+
+    monkeypatch.setattr(sb, "_join_all", via_join_queue)
+    _, ref = await create_sandbox(session, real)
+    want = await stored(ref)
+    assert got == want
