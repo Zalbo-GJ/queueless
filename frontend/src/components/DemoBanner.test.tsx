@@ -16,4 +16,11 @@ describe("DemoBanner", () => {
     act(() => vi.advanceTimersByTime(6000));
     expect(screen.getByText("Demo clock 10:01")).toBeInTheDocument();
   });
+
+  it("counts down the minutes until the sandbox ends", () => {
+    render(
+      <DemoBanner clock={{ sim_now: "2026-11-20T10:00:00Z", scale: 10 }} expiresAt="2026-11-21T12:42:00Z" />,
+    );
+    expect(screen.getByText("Sandbox ends in 42 min")).toBeInTheDocument();
+  });
 });
