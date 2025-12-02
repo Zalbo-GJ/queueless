@@ -385,3 +385,19 @@ async def test_visitor_ticket_never_cancelled(
         )
     ).all()
     assert cancelled and set(cancelled) == {"sim"}
+
+
+async def test_sim_joins_record_actor_sim(
+    session: AsyncSession, plain: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sim, "arrivals", lambda _rng, *a, **k: 1)
+    biz, real = await _sandbox(session)
+    pairs = await _tick(session, biz, real)
+    actors = list(
+        await session.scalars(
+            select(QueueEvent.actor).where(
+                QueueEvent.queue_id == pairs[0][0], QueueEvent.type == "joined"
+            )
+        )
+    )
+    assert len(actors) == 16 and set(actors) == {"sim"}  # 15 at sandbox start + 1 arrival
