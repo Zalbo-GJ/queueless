@@ -299,3 +299,42 @@ async def test_expired_sandbox_stops(
     sched, pub = RecordingScheduler(), FakePublisher()
     await sim_tick(_ctx(sessionmaker, real, sched, pub), str(biz.id), "1", "0")
     assert sched.calls == [] and pub.calls == []
+
+
+async def test_queue_error_skips_counter_not_tick(
+    session: AsyncSession, plain: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.queueing.errors import CounterBusy
+
+    biz, real = await _sandbox(session)
+    counters = await _counters(session, biz)
+    for c in counters[:2]:
+        await ops.finish_service(session, c, "user:x", business_clock(real, biz))
+    await session.commit()
+    real_call_next = ops.call_next
+    first = counters[0].id
+
+    async def flaky(s: AsyncSession, counter: Counter, actor: str, clock: Any) -> Any:
+        if counter.id == first:
+            await real_call_next(s, counter, actor, clock)
+            raise CounterBusy()  # e.g. a visitor's concurrent action; rolls back this step
+        return await real_call_next(s, counter, actor, clock)
+
+    monkeypatch.setattr(ops, "call_next", flaky)
+    pairs = await _tick(session, biz, real)
+    assert await _current(session, counters[0]) is None
+    assert await _current(session, counters[1]) is not None
+    assert [e for _, e in pairs] == ["called"]
+
+
+async def _visitor_first(session: AsyncSession, biz: Business, real: FixedClock) -> Ticket:
+    """A visitor (actor "customer") joins and is moved to the front of the line."""
+    svc = (
+        await session.scalars(
+            select(Service).where(Service.business_id == biz.id, Service.prefix == "G")
+        )
+    ).one()
+    t = await ops.join_queue(session, biz, svc.id, "Visitor", None, business_clock(real, biz))
+    t.position_key = -1.0
+    await session.commit()
+    return t
