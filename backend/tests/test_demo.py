@@ -76,3 +76,13 @@ async def test_a_repeat_click_returns_to_the_same_sandbox(
     assert again.json() == first.json()
     me = await client.get("/api/auth/me")
     assert me.json()["business"]["slug"] == first.json()["business"]["slug"]
+
+
+async def test_a_new_sandbox_once_the_old_one_expired(
+    client: httpx.AsyncClient, demo_on: None, clock: FixedClock
+) -> None:
+    first = (await client.post("/api/auth/demo")).json()
+    clock.advance(61 * 60)
+    second = await client.post("/api/auth/demo")
+    assert second.status_code == 201
+    assert second.json()["business"]["slug"] != first["business"]["slug"]
