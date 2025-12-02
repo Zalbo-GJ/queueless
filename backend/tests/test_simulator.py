@@ -354,3 +354,34 @@ async def test_visitor_ticket_never_no_shows(
     await _tick(session, biz, real)
     t = await _current(session, c1)
     assert t is not None and t.id == visitor.id and t.status == TicketStatus.SERVING
+
+
+async def test_visitor_ticket_never_cancelled(
+    session: AsyncSession, plain: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sim, "fate", lambda _id, _d: Fate(600.0, 30.0, False, 300.0))
+    biz, real = await _sandbox(session)
+    visitor = await _visitor_first(session, biz, real)
+    visitor_id = visitor.id
+    for _ in range(5):
+        real.advance(60)  # 10 sim min per step, past the 5 min cancel window
+        await _tick(session, biz, real)
+    t = await session.get(Ticket, visitor_id, populate_existing=True)
+    assert t is not None and t.status != TicketStatus.CANCELLED
+    joined = (
+        await session.scalars(
+            select(QueueEvent.actor).where(
+                QueueEvent.ticket_id == visitor_id, QueueEvent.type == "joined"
+            )
+        )
+    ).one()
+    assert joined == "customer"
+    # the sim's own waiting tickets with the same fate were cancelled
+    cancelled = (
+        await session.scalars(
+            select(QueueEvent.actor).where(
+                QueueEvent.queue_id == t.queue_id, QueueEvent.type == "cancelled"
+            )
+        )
+    ).all()
+    assert cancelled and set(cancelled) == {"sim"}
