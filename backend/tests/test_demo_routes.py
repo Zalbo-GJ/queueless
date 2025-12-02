@@ -143,3 +143,17 @@ async def test_takeover_handback(
     r = await client.post(f"/api/demo/counters/{c1}/handback")  # not taken over: no-op
     assert r.status_code == 200 and r.json()["taken_over"] == [c2]
     assert (await _biz(session, b["id"])).settings["sim"]["taken_over"] == [c2]
+
+
+@pytest.mark.usefixtures("demo_on")
+async def test_takeover_other_business_404(
+    client: httpx.AsyncClient,
+    clock: FixedClock,
+    counter_of_biz_b: Counter,
+) -> None:
+    await _open_demo(client)
+    for action in ("takeover", "handback"):
+        r = await client.post(f"/api/demo/counters/{counter_of_biz_b.id}/{action}")
+        assert r.status_code == 404 and r.json() == {"detail": "not_found"}
+        r = await client.post(f"/api/demo/counters/{uuid.uuid4()}/{action}")
+        assert r.status_code == 404 and r.json() == {"detail": "not_found"}
