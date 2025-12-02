@@ -214,3 +214,19 @@ async def test_cancel_after_join(
         )
     )
     assert actors == {"sim"}
+
+
+async def test_arrivals_join(
+    session: AsyncSession, plain: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sim, "arrivals", lambda _rng, *a, **k: 2)
+    biz, real = await _sandbox(session)
+    pairs = await _tick(session, biz, real)
+    assert [e for _, e in pairs] == ["joined", "joined"]
+    new = list(
+        await session.scalars(
+            select(Ticket).where(Ticket.queue_id == pairs[0][0], Ticket.number > 0)
+        )
+    )
+    assert len(new) == 17
+    assert all(t.phone is None for t in new)
