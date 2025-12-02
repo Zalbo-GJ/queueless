@@ -337,3 +337,38 @@ async def test_delete_expired_removes_orphaned_members_only(
     assert await session.get(User, demo_user_id) is not None
     assert await session.get(Business, normal_id) is not None
     assert await _count(session, Membership, Membership.business_id == normal_id) == 2
+
+
+async def test_delete_expired_skips_locked_and_isolates_failures(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_now = datetime.now(UTC)
+    a = await _aged_sandbox(session, real_now, timedelta(minutes=70))
+    b = await _aged_sandbox(session, real_now, timedelta(minutes=80))
+    c = await _aged_sandbox(session, real_now, timedelta(minutes=90))
+    a_id, b_id, c_id = a.id, b.id, c.id
+
+    real_delete = sb._delete_sandbox
+
+    async def flaky(s: AsyncSession, bid: uuid.UUID) -> bool:
+        if bid == b_id:
+            raise RuntimeError("boom")
+        return await real_delete(s, bid)
+
+    monkeypatch.setattr(sb, "_delete_sandbox", flaky)
+    # a running sim tick holds sandbox c's row (FOR NO KEY UPDATE): skipped, not waited on
+    async with sessionmaker() as other:
+        await other.execute(
+            select(Business).where(Business.id == c_id).with_for_update(key_share=True)
+        )
+        assert await delete_expired_sandboxes(session, real_now) == 1
+        await other.rollback()
+    session.expunge_all()
+    assert await session.get(Business, a_id) is None
+    assert await session.get(Business, b_id) is not None
+    assert await session.get(Business, c_id) is not None
+
+    monkeypatch.setattr(sb, "_delete_sandbox", real_delete)
+    assert await delete_expired_sandboxes(session, real_now) == 2
