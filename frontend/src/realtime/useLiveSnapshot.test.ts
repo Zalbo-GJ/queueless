@@ -52,4 +52,12 @@ describe("useLiveSnapshot", () => {
       expect(i).toBeGreaterThanOrEqual(0);
     }
   });
+
+  it("stops reconnecting on close code 4404 and exposes closedCode", () => {
+    const { result } = renderHook(() => useLiveSnapshot("/ws/tickets/nope"));
+    act(() => FakeSocket.last().drop(4404));
+    expect(result.current.closedCode).toBe(4404);
+    act(() => void vi.advanceTimersByTime(60_000));
+    expect(FakeSocket.instances).toHaveLength(1);
+  });
 });
