@@ -90,4 +90,14 @@ describe("auth pages", () => {
       await screen.findByRole("heading", { name: /change your password/i }),
     ).toBeInTheDocument();
   });
+
+  it("app route redirects to /login when logged out", async () => {
+    server.use(
+      http.get("/api/auth/me", () =>
+        HttpResponse.json({ detail: "not_authenticated" }, { status: 401 }),
+      ),
+    );
+    renderAt("/app/console");
+    expect(await screen.findByRole("heading", { name: /log in/i })).toBeInTheDocument();
+  });
 });
