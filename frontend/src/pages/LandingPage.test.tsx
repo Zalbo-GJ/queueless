@@ -1,0 +1,43 @@
+import { describe, expect, it, vi } from "vitest";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { server } from "../test/server";
+import { FakeSocket } from "../test/fakeSocket";
+import { AppRoutes } from "../App";
+
+function renderAt(path: string) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[path]}>
+        <AppRoutes />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+const me = {
+  user: { id: "u1", email: "demo@demo.queueless.invalid" },
+  business: { id: "b1", slug: "demo", name: "Demo City Service Center", timezone: "UTC" },
+  role: "owner",
+  must_change_password: false,
+};
+
+describe("LandingPage", () => {
+  it("shows the pitch and links to sign up and log in", async () => {
+    renderAt("/");
+    expect(
+      await screen.findByRole("heading", { name: "Know when to leave home, not just where you are in line." }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "QueueLess runs a live queue for walk-in services: customers join from their phone, watch a predicted wait range, and get told when to set off.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sign up" })).toHaveAttribute("href", "/signup");
+    expect(screen.getByRole("link", { name: "Log in" })).toHaveAttribute("href", "/login");
+  });
+});
