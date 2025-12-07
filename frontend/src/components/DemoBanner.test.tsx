@@ -23,4 +23,9 @@ describe("DemoBanner", () => {
     );
     expect(screen.getByText("Sandbox ends in 42 min")).toBeInTheDocument();
   });
+
+  it("leaves out the countdown when there is no expiry", () => {
+    render(<DemoBanner clock={{ sim_now: "2026-11-20T10:00:00Z", scale: 10 }} />);
+    expect(screen.queryByText(/Sandbox ends in/)).not.toBeInTheDocument();
+  });
 });
