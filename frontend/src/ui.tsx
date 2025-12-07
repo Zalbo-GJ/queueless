@@ -147,3 +147,76 @@ export function Shell({
     </div>
   );
 }
+
+export function Badge({ tone = "neutral", children, dot }: { tone?: "neutral" | "green" | "amber" | "blue" | "red"; children: ReactNode; dot?: boolean }) {
+  const tones = {
+    neutral: "bg-canvas text-slate-700",
+    green: "bg-emerald-50 text-emerald-800 ring-emerald-600/20",
+    amber: "bg-amber-50 text-amber-900 ring-amber-600/20",
+    blue: "bg-primary-soft text-primary-ink ring-primary/20",
+    red: "bg-red-50 text-red-800 ring-red-600/20",
+  };
+  const dots = { neutral: "bg-slate-400", green: "bg-emerald-500", amber: "bg-amber-500", blue: "bg-primary", red: "bg-red-500" };
+  return (
+    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-sm font-semibold ring-1 ring-inset ring-transparent ${tones[tone]}`}>
+      {dot && <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${dots[tone]}`} />}
+      {children}
+    </span>
+  );
+}
+
+/* ---------- forms ---------- */
+
+export const inputBase =
+  "block rounded-2xl border border-line bg-canvas/60 px-4 text-base text-ink transition-colors placeholder:text-slate-400 hover:border-slate-300 focus:bg-surface focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/15 aria-[invalid=true]:border-red-500";
+
+export function Field({ label, error, hint, id, ...props }: { label: string; error?: string; hint?: string } & InputHTMLAttributes<HTMLInputElement> & { id: string }) {
+  const describedBy = [error && `${id}-error`, hint && `${id}-hint`].filter(Boolean).join(" ") || undefined;
+  return (
+    <div className="mb-4">
+      <label htmlFor={id} className="mb-1.5 block text-sm font-semibold text-ink">
+        {label}
+      </label>
+      <input id={id} aria-invalid={error ? true : undefined} aria-describedby={describedBy} className={`${inputBase} h-12 w-full`} {...props} />
+      {hint && !error && (
+        <p id={`${id}-hint`} className="mt-1.5 text-sm text-muted">
+          {hint}
+        </p>
+      )}
+      {error && (
+        <p id={`${id}-error`} className="mt-1.5 text-sm text-red-700">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function SelectField({ label, id, children, ...props }: { label: string; id: string; children: ReactNode } & SelectHTMLAttributes<HTMLSelectElement>) {
+  return (
+    <div className="mb-4">
+      <label htmlFor={id} className="mb-1.5 block text-sm font-semibold text-ink">
+        {label}
+      </label>
+      <select id={id} className={`${inputBase} h-12 w-full cursor-pointer`} {...props}>
+        {children}
+      </select>
+    </div>
+  );
+}
+
+export function FormError({ children }: { children?: ReactNode }) {
+  if (!children) return null;
+  return (
+    <p role="alert" className="mb-4 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">
+      <Icon name="alert" className="mt-px h-5 w-5 text-red-600" />
+      <span>{children}</span>
+    </p>
+  );
+}
+
+export function errorMessage(detail: unknown, map: Record<string, string>): string {
+  if (typeof detail === "string" && map[detail]) return map[detail];
+  if (Array.isArray(detail)) return "Please check the highlighted fields and try again.";
+  return "Something went wrong. Please try again.";
+}
