@@ -60,4 +60,17 @@ describe("useLiveSnapshot", () => {
     act(() => void vi.advanceTimersByTime(60_000));
     expect(FakeSocket.instances).toHaveLength(1);
   });
+
+  it("closes the socket and cancels timers on unmount", () => {
+    const { unmount } = renderHook(() => useLiveSnapshot("/ws/tickets/abc"));
+    const first = FakeSocket.last();
+    act(() => first.drop());
+    unmount();
+    act(() => void vi.advanceTimersByTime(60_000));
+    expect(FakeSocket.instances).toHaveLength(1);
+    const { unmount: u2 } = renderHook(() => useLiveSnapshot("/ws/tickets/xyz"));
+    const s = FakeSocket.last();
+    u2();
+    expect(s.closed).toBe(true);
+  });
 });
