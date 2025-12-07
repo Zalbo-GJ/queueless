@@ -40,4 +40,10 @@ describe("LandingPage", () => {
     expect(screen.getByRole("link", { name: "Sign up" })).toHaveAttribute("href", "/signup");
     expect(screen.getByRole("link", { name: "Log in" })).toHaveAttribute("href", "/login");
   });
+
+  it("hides Open live demo unless the server enables it", async () => {
+    renderAt("/");
+    await screen.findByRole("heading", { level: 1 });
+    expect(screen.queryByRole("button", { name: "Open live demo" })).not.toBeInTheDocument();
+  });
 });
