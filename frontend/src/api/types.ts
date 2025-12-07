@@ -97,3 +97,103 @@ export interface StaffSnapshot {
   /** Seconds a called customer has before being auto-marked no-show. */
   grace_period_s: number;
 }
+
+export interface ServiceInfo {
+  id: string;
+  name: string;
+  waiting: number;
+  /** ETA range a ticket joining this service now would get; null when no counter can serve it. */
+  typical_wait: EtaOut | null;
+}
+
+export interface BusinessPublic {
+  name: string;
+  is_open: boolean;
+  services: ServiceInfo[];
+  demo?: DemoClock | null;
+}
+
+export interface JoinIn {
+  service_id: string;
+  customer_name: string;
+  phone?: string | null;
+}
+
+export interface JoinOut {
+  token: string;
+  display_code: string;
+  demo?: DemoClock | null;
+}
+
+export interface UserOut {
+  id: string;
+  email: string;
+}
+
+export interface BusinessOut {
+  id: string;
+  slug: string;
+  name: string;
+  timezone: string;
+}
+
+export interface Me {
+  user: UserOut;
+  business: BusinessOut;
+  role: "owner" | "staff";
+  must_change_password: boolean;
+}
+
+export interface SignupIn {
+  email: string;
+  password: string;
+  business_name: string;
+  timezone: string;
+}
+
+export interface DashboardKpis {
+  tickets: number;
+  served: number;
+  avg_wait_s: number | null;
+  p90_wait_s: number | null;
+  /** 0–1 */
+  no_show_rate: number | null;
+  /** 0–1 */
+  cancel_rate: number | null;
+  mae_s: number | null;
+  /** 0–100 */
+  within_range_pct: number | null;
+}
+
+export interface DashboardServiceRow {
+  service_id: string;
+  name: string;
+  tickets: number;
+  served: number;
+  avg_wait_s: number | null;
+  avg_service_s: number | null;
+}
+
+export interface DashboardStaffRow {
+  user_id: string;
+  email: string;
+  served: number;
+  avg_service_s: number | null;
+}
+
+export interface Dashboard {
+  from: string;
+  to: string;
+  timezone: string;
+  kpis: DashboardKpis;
+  services: DashboardServiceRow[];
+  staff: DashboardStaffRow[];
+  queue_length: { time: string; waiting: number }[];
+  /** 24 buckets, business-local hour 0–23 */
+  served_per_hour: number[];
+  accuracy: {
+    points: { predicted_s: number; actual_s: number; within: boolean }[];
+    mae_s: number | null;
+    within_range_pct: number | null;
+  };
+}
