@@ -100,4 +100,11 @@ describe("auth pages", () => {
     renderAt("/app/console");
     expect(await screen.findByRole("heading", { name: /log in/i })).toBeInTheDocument();
   });
+
+  it("hides Try the demo unless the server enables it", async () => {
+    server.use(http.get("/api/auth/me", () => HttpResponse.json({ detail: "not_authenticated" }, { status: 401 })));
+    renderAt("/login");
+    expect(await screen.findByRole("heading", { name: "Log in" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try the demo" })).not.toBeInTheDocument();
+  });
 });
