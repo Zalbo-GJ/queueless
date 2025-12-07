@@ -78,4 +78,16 @@ describe("auth pages", () => {
     await user.click(screen.getByRole("button", { name: /log in/i }));
     expect(await screen.findByText("Wrong email or password")).toBeInTheDocument();
   });
+
+  it("app route redirects to /change-password when must_change_password", async () => {
+    server.use(
+      http.get("/api/auth/me", () =>
+        HttpResponse.json({ ...meBody, role: "staff", must_change_password: true }),
+      ),
+    );
+    renderAt("/app/console");
+    expect(
+      await screen.findByRole("heading", { name: /change your password/i }),
+    ).toBeInTheDocument();
+  });
 });
