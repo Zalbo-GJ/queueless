@@ -25,4 +25,31 @@ describe("useLiveSnapshot", () => {
     expect(result.current.connected).toBe(true);
     expect(result.current.data).toEqual({ n: 1 });
   });
+
+  it("reconnects with backoff 1s, 2s, 5s, 10s and the new snapshot wins", () => {
+    const { result } = renderHook(() => useLiveSnapshot<{ n: number }>("/ws/tickets/abc"));
+    act(() => FakeSocket.last().open());
+    act(() => FakeSocket.last().send_(snap(1)));
+    act(() => FakeSocket.last().drop());
+    expect(result.current.connected).toBe(false);
+    expect(result.current.data).toEqual({ n: 1 });
+    expect(FakeSocket.instances).toHaveLength(1);
+    act(() => void vi.advanceTimersByTime(1000));
+    expect(FakeSocket.instances).toHaveLength(2);
+    act(() => FakeSocket.last().open());
+    act(() => FakeSocket.last().send_(snap(2)));
+    expect(result.current.connected).toBe(true);
+    expect(result.current.data).toEqual({ n: 2 });
+
+    // failed attempts back off; delays: (reset after connect) 1s, then 2s, 5s, 10s, 10s
+    for (const [i, delay] of [1000, 2000, 5000, 10000, 10000].entries()) {
+      act(() => FakeSocket.last().drop());
+      const before = FakeSocket.instances.length;
+      act(() => void vi.advanceTimersByTime(delay - 1));
+      expect(FakeSocket.instances).toHaveLength(before);
+      act(() => void vi.advanceTimersByTime(1));
+      expect(FakeSocket.instances).toHaveLength(before + 1);
+      expect(i).toBeGreaterThanOrEqual(0);
+    }
+  });
 });
