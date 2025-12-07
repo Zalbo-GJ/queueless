@@ -61,4 +61,21 @@ describe("auth pages", () => {
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
   });
+
+  it('login shows "Wrong email or password" on 401', async () => {
+    server.use(
+      http.post("/api/auth/login", () =>
+        HttpResponse.json({ detail: "invalid_credentials" }, { status: 401 }),
+      ),
+      http.get("/api/auth/me", () =>
+        HttpResponse.json({ detail: "not_authenticated" }, { status: 401 }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderAt("/login");
+    await user.type(screen.getByLabelText(/email/i), "a@b.co");
+    await user.type(screen.getByLabelText(/password/i), "nopenope1");
+    await user.click(screen.getByRole("button", { name: /log in/i }));
+    expect(await screen.findByText("Wrong email or password")).toBeInTheDocument();
+  });
 });
