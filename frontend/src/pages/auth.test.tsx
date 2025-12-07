@@ -129,4 +129,31 @@ describe("auth pages", () => {
     expect(signedIn).toBe(true);
     vi.unstubAllGlobals();
   });
+
+  it("logging out and back in reaches the console", async () => {
+    vi.stubGlobal("WebSocket", FakeSocket);
+    let signedIn = true;
+    server.use(
+      http.get("/api/auth/me", () =>
+        signedIn ? HttpResponse.json(meBody) : HttpResponse.json({ detail: "not_authenticated" }, { status: 401 }),
+      ),
+      http.post("/api/auth/logout", () => {
+        signedIn = false;
+        return HttpResponse.json({ ok: true });
+      }),
+      http.post("/api/auth/login", () => {
+        signedIn = true;
+        return HttpResponse.json({ user: meBody.user, must_change_password: false });
+      }),
+      http.get("/api/public/businesses/cafe", () => HttpResponse.json({ name: "Cafe", is_open: true, services: [] })),
+    );
+    const user = userEvent.setup();
+    renderAt("/app/console");
+    await user.click(await screen.findByRole("button", { name: "Log out" }));
+    await user.type(await screen.findByLabelText(/email/i), "a@b.co");
+    await user.type(screen.getByLabelText(/password/i), "password123");
+    await user.click(screen.getByRole("button", { name: /log in/i }));
+    expect(await screen.findByRole("heading", { name: "Console" })).toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
 });
