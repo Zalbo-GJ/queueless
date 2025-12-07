@@ -72,3 +72,78 @@ export function Logo({ tone = "dark", compact = false }: { tone?: "dark" | "ligh
 /* ---------- buttons ---------- */
 
 type Variant = "primary" | "secondary" | "ghost" | "danger" | "success";
+type Size = "md" | "lg" | "xl";
+
+const VARIANTS: Record<Variant, string> = {
+  primary: "bg-ink text-on-primary shadow-sm hover:bg-slate-800",
+  success: "bg-emerald-600 text-on-primary shadow-sm hover:bg-emerald-700",
+  secondary: "border border-line bg-surface text-ink hover:border-slate-300 hover:bg-canvas",
+  ghost: "text-muted hover:bg-canvas hover:text-ink",
+  danger: "border border-red-200 bg-surface text-red-700 hover:bg-red-50",
+};
+const SIZES: Record<Size, string> = {
+  md: "min-h-11 gap-2 rounded-full px-5 text-base",
+  lg: "min-h-12 gap-2 rounded-full px-6 text-lg",
+  xl: "min-h-16 gap-3 rounded-full px-8 text-xl",
+};
+
+export function buttonCls(variant: Variant = "primary", size: Size = "md", extra = ""): string {
+  return `inline-flex cursor-pointer select-none items-center justify-center whitespace-nowrap font-semibold transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 ${VARIANTS[variant]} ${SIZES[size]} ${extra}`;
+}
+
+export function Spinner() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5 animate-spin" fill="none">
+      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.25" strokeWidth="3" />
+      <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function SubmitButton({ busy, children }: { busy: boolean; children: ReactNode }) {
+  return (
+    <button type="submit" disabled={busy} className={buttonCls("primary", "lg", "w-full")}>
+      {children}
+    </button>
+  );
+}
+
+/* ---------- layout ---------- */
+
+/** Centered single-column page for sign-in and customer screens. */
+export function Shell({
+  title,
+  subtitle,
+  eyebrow,
+  banner,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  eyebrow?: ReactNode;
+  /** Full-width strip above the page (the demo banner on sandbox pages). */
+  banner?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="relative min-h-screen overflow-hidden">
+      {banner && <div className="relative z-10">{banner}</div>}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_70%_at_50%_0%,rgb(var(--color-primary)/0.16),transparent_60%),linear-gradient(180deg,rgb(var(--color-primary-soft)),rgb(var(--color-canvas))_55%)]"
+      />
+      <main className="relative mx-auto flex min-h-screen w-full max-w-md flex-col px-4 pb-10 pt-8 sm:pt-14">
+        <div className="relative mb-8 flex justify-center">
+          <Logo />
+          <ThemeToggle className="absolute -right-1 top-1/2 min-h-10 -translate-y-1/2" />
+        </div>
+        <div className="animate-fade-up rounded-[28px] border border-surface/70 bg-surface/90 p-6 shadow-lift backdrop-blur sm:p-8">
+          {eyebrow && <div className="mb-3">{eyebrow}</div>}
+          <h1 className="text-balance text-[1.75rem] font-extrabold leading-tight tracking-[-0.03em] sm:text-[2rem]">{title}</h1>
+          {subtitle && <p className="mt-1.5 text-base text-muted sm:text-lg">{subtitle}</p>}
+          <div className="mt-6">{children}</div>
+        </div>
+      </main>
+    </div>
+  );
+}
