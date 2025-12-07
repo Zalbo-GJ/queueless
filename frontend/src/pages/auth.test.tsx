@@ -1,0 +1,64 @@
+import { describe, expect, it, vi } from "vitest";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { server } from "../test/server";
+import { AppRoutes } from "../App";
+import { FakeSocket } from "../test/fakeSocket";
+
+function renderAt(path: string) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[path]}>
+        <AppRoutes />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+const meBody = {
+  user: { id: "u1", email: "a@b.co" },
+  business: { id: "b1", slug: "cafe", name: "Cafe", timezone: "UTC" },
+  role: "owner",
+  must_change_password: false,
+};
+
+describe("auth pages", () => {
+  it("signup submits and navigates to /app/settings", async () => {
+    let body: unknown;
+    server.use(
+      http.post("/api/auth/signup", async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json(
+          { user: meBody.user, business: meBody.business },
+          { status: 201 },
+        );
+      }),
+      http.get("/api/auth/me", () => HttpResponse.json(meBody)),
+      http.get("/api/business", () =>
+        HttpResponse.json({ ...meBody.business, opening_hours: {}, settings: {}, queue_is_open: true }),
+      ),
+      http.get("/api/business/services", () => HttpResponse.json([])),
+      http.get("/api/business/counters", () => HttpResponse.json([])),
+      http.get("/api/business/staff", () => HttpResponse.json([])),
+    );
+    const user = userEvent.setup();
+    renderAt("/signup");
+    await user.type(screen.getByLabelText(/business name/i), "Cafe");
+    await user.type(screen.getByLabelText(/email/i), "a@b.co");
+    await user.type(screen.getByLabelText(/password/i), "password123");
+    await user.click(screen.getByRole("button", { name: /create account/i }));
+    expect(
+      await screen.findByRole("heading", { name: /settings/i }),
+    ).toBeInTheDocument();
+    expect(body).toMatchObject({
+      email: "a@b.co",
+      password: "password123",
+      business_name: "Cafe",
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
+  });
+});
