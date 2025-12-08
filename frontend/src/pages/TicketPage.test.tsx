@@ -91,4 +91,19 @@ describe("TicketPage", () => {
     act(() => FakeSocket.last().drop(4404));
     expect(await screen.findByText("We couldn't find this ticket")).toBeInTheDocument();
   });
+
+  it("cancels after confirm and renders the returned view", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    server.use(
+      http.post("/api/public/tickets/tok/cancel", () =>
+        HttpResponse.json(view({ status: "cancelled", position: null, eta: null })),
+      ),
+    );
+    const user = userEvent.setup();
+    renderAt("/t/tok");
+    push(view());
+    await user.click(await screen.findByRole("button", { name: /cancel/i }));
+    expect(await screen.findByText(/you left the queue/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /cancel/i })).not.toBeInTheDocument();
+  });
 });
