@@ -91,4 +91,15 @@ describe("ConsolePage", () => {
       expect(screen.queryByRole("button", { name: n })).not.toBeInTheDocument();
     }
   });
+
+  it("shows Start/Recall/Skip/No-show when called", async () => {
+    renderAt("/app/console");
+    await screen.findByRole("heading", { name: "Console" });
+    push(snap([counter({ current: ticket() })]));
+    for (const n of ["Start", "Recall", "Skip", "No-show"]) {
+      expect(await screen.findByRole("button", { name: n })).toBeInTheDocument();
+    }
+    expect(screen.queryByRole("button", { name: "Call next" })).not.toBeInTheDocument();
+    expect(screen.getByText("A-001")).toBeInTheDocument();
+  });
 });
