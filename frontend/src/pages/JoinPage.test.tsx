@@ -58,4 +58,11 @@ describe("JoinPage", () => {
     expect(await screen.findByText(/your ticket/i)).toBeInTheDocument();
     expect(body).toMatchObject({ service_id: "s1", customer_name: "Sam" });
   });
+
+  it("limits the name to 60 characters like the backend", async () => {
+    server.use(http.get("/api/public/businesses/cafe", () => HttpResponse.json(biz)));
+    renderAt("/b/cafe");
+    const input = await screen.findByLabelText(/your name/i);
+    expect(input).toHaveAttribute("maxLength", "60");
+  });
 });
