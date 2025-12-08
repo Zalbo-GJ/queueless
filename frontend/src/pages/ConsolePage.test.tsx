@@ -1,0 +1,94 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { server } from "../test/server";
+import { FakeSocket } from "../test/fakeSocket";
+import { AppRoutes } from "../App";
+import type { CounterRow, StaffSnapshot, TicketRow } from "../api/types";
+
+function renderAt(path: string) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[path]}>
+        <AppRoutes />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+const ticket = (o: Partial<TicketRow> = {}): TicketRow => ({
+  id: "t1",
+  display_code: "A-001",
+  service_id: "s1",
+  customer_name: "Dana",
+  status: "called",
+  position: null,
+  eta: null,
+  joined_at: "2026-11-21T09:00:00Z",
+  skip_count: 0,
+  called_at: null,
+  ...o,
+});
+
+const counter = (o: Partial<CounterRow> = {}): CounterRow => ({
+  id: "c1",
+  name: "Counter 1",
+  status: "open",
+  service_ids: ["s1"],
+  current: null,
+  ...o,
+});
+
+const snap = (counters: CounterRow[], waiting: TicketRow[] = []): StaffSnapshot => ({
+  queue_id: "q1",
+  is_open: true,
+  counters,
+  waiting,
+  generated_at: "2026-11-21T09:00:00Z",
+  grace_period_s: 180,
+});
+
+const push = (s: StaffSnapshot) =>
+  act(() => {
+    FakeSocket.last().open();
+    FakeSocket.last().send_({ type: "snapshot", event: "tick", data: s });
+  });
+
+const me = (role: "owner" | "staff" = "staff") =>
+  http.get("/api/auth/me", () =>
+    HttpResponse.json({
+      user: { id: "u1", email: "a@b.co" },
+      business: { id: "b1", slug: "cafe", name: "Cafe", timezone: "UTC" },
+      role,
+      must_change_password: false,
+    }),
+  );
+
+beforeEach(() => {
+  FakeSocket.reset();
+  localStorage.clear();
+  vi.stubGlobal("WebSocket", FakeSocket);
+  server.use(
+    me(),
+    http.get("/api/public/businesses/cafe", () =>
+      HttpResponse.json({ name: "Cafe", is_open: true, services: [{ id: "s1", name: "Haircut", waiting: 0, typical_wait: null }] }),
+    ),
+  );
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe("ConsolePage", () => {
+  it("shows only Call next when counter idle", async () => {
+    renderAt("/app/console");
+    await screen.findByRole("heading", { name: "Console" });
+    push(snap([counter()]));
+    expect(await screen.findByRole("button", { name: "Call next" })).toBeEnabled();
+    for (const n of ["Start", "Recall", "Skip", "No-show", "Finish"]) {
+      expect(screen.queryByRole("button", { name: n })).not.toBeInTheDocument();
+    }
+  });
+});
