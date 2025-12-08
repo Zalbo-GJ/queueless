@@ -80,4 +80,14 @@ describe("JoinPage", () => {
     await user.click(screen.getByRole("button", { name: /join the queue/i }));
     expect(await screen.findByText("This queue is closed right now")).toBeInTheDocument();
   });
+
+  it("shows not-found on 404", async () => {
+    server.use(
+      http.get("/api/public/businesses/nope", () =>
+        HttpResponse.json({ detail: "not_found" }, { status: 404 }),
+      ),
+    );
+    renderAt("/b/nope");
+    expect(await screen.findByText("We couldn't find this place")).toBeInTheDocument();
+  });
 });
