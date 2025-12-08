@@ -152,4 +152,11 @@ describe("ConsolePage", () => {
     await userEvent.selectOptions(screen.getByLabelText("Counter"), "c2");
     expect(localStorage.getItem("ql.console.counter")).toBe("c2");
   });
+
+  it("redirects to login when the socket closes with 4401", async () => {
+    renderAt("/app/console");
+    await screen.findByRole("heading", { name: "Console" });
+    act(() => FakeSocket.last().drop(4401));
+    expect(await screen.findByRole("heading", { name: "Log in" })).toBeInTheDocument();
+  });
 });
