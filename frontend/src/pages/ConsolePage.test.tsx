@@ -102,4 +102,15 @@ describe("ConsolePage", () => {
     expect(screen.queryByRole("button", { name: "Call next" })).not.toBeInTheDocument();
     expect(screen.getByText("A-001")).toBeInTheDocument();
   });
+
+  it("shows Finish when serving and applies the returned snapshot", async () => {
+    server.use(
+      http.post("/api/console/counters/c1/finish", () => HttpResponse.json(snap([counter()]))),
+    );
+    renderAt("/app/console");
+    await screen.findByRole("heading", { name: "Console" });
+    push(snap([counter({ current: ticket({ status: "serving" }) })]));
+    await userEvent.click(await screen.findByRole("button", { name: "Finish" }));
+    expect(await screen.findByRole("button", { name: "Call next" })).toBeInTheDocument();
+  });
 });
