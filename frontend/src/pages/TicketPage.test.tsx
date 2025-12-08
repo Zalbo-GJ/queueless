@@ -132,4 +132,18 @@ describe("TicketPage", () => {
     expect(await screen.findByText("Leave now")).toBeInTheDocument();
     expect(screen.queryByText(/Leave by/)).not.toBeInTheDocument();
   });
+
+  it("confirms still coming", async () => {
+    server.use(
+      http.post("/api/public/tickets/tok/still-coming", () => HttpResponse.json(view({ still_coming_pending: false }))),
+    );
+    const user = userEvent.setup();
+    renderAt("/t/tok");
+    push(view({ still_coming_pending: true }));
+    expect(await screen.findByText("Are you still coming?")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Yes, I'm coming" }));
+    expect(await screen.findByText("You're #3 in line")).toBeInTheDocument();
+    push(view({ still_coming_pending: false }));
+    expect(screen.queryByText("Are you still coming?")).not.toBeInTheDocument();
+  });
 });
