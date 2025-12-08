@@ -113,4 +113,17 @@ describe("ConsolePage", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Finish" }));
     expect(await screen.findByRole("button", { name: "Call next" })).toBeInTheDocument();
   });
+
+  it("409 counter_busy shows friendly toast", async () => {
+    server.use(
+      http.post("/api/console/counters/c1/call-next", () =>
+        HttpResponse.json({ detail: "counter_busy" }, { status: 409 }),
+      ),
+    );
+    renderAt("/app/console");
+    await screen.findByRole("heading", { name: "Console" });
+    push(snap([counter()]));
+    await userEvent.click(await screen.findByRole("button", { name: "Call next" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("This counter already has a customer");
+  });
 });
