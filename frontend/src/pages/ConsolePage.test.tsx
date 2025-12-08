@@ -222,4 +222,23 @@ describe("ConsolePage in a demo sandbox", () => {
     expect(screen.queryByRole("button", { name: "Call next" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Pause counter" })).not.toBeInTheDocument();
   });
+
+  it("taking over a counter brings back its buttons and offers Hand back", async () => {
+    let url = "";
+    server.use(
+      http.get("/api/demo/state", () => HttpResponse.json(state({ running: true }))),
+      http.post("/api/demo/counters/c1/takeover", ({ request }) => {
+        url = new URL(request.url).pathname;
+        return HttpResponse.json(state({ running: true, taken_over: ["c1"] }));
+      }),
+    );
+    renderAt("/app/console");
+    await screen.findByRole("heading", { name: "Console" });
+    push(snap([counter()]));
+    await userEvent.click(await screen.findByRole("button", { name: "Take over Counter 1" }));
+    expect(url).toBe("/api/demo/counters/c1/takeover");
+    expect(await screen.findByRole("button", { name: "Hand back" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Call next" })).toBeInTheDocument();
+    expect(screen.queryByText("Simulated")).not.toBeInTheDocument();
+  });
 });
