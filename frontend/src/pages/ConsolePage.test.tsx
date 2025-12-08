@@ -126,4 +126,30 @@ describe("ConsolePage", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Call next" }));
     expect(await screen.findByRole("status")).toHaveTextContent("This counter already has a customer");
   });
+
+  it("lists the waiting queue and remembers the chosen counter", async () => {
+    renderAt("/app/console");
+    await screen.findByRole("heading", { name: "Console" });
+    push(
+      snap(
+        [counter(), counter({ id: "c2", name: "Counter 2" })],
+        [
+          ticket({
+            id: "t9",
+            display_code: "B-007",
+            customer_name: "Eli",
+            status: "waiting",
+            position: 1,
+            eta: { position: 1, p10_min: 2, p50_min: 3, p90_min: 4 },
+          }),
+        ],
+      ),
+    );
+    expect(await screen.findByText("B-007")).toBeInTheDocument();
+    expect(screen.getByText("Eli")).toBeInTheDocument();
+    expect(await screen.findByText("Haircut")).toBeInTheDocument();
+    expect(screen.getByText("< 5 min")).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText("Counter"), "c2");
+    expect(localStorage.getItem("ql.console.counter")).toBe("c2");
+  });
 });
