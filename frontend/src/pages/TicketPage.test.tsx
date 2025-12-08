@@ -78,4 +78,11 @@ describe("TicketPage", () => {
     expect(await screen.findByText(/being served/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /cancel/i })).not.toBeInTheDocument();
   });
+
+  it("shows reconnecting when the socket drops", async () => {
+    renderAt("/t/tok");
+    push(view());
+    act(() => FakeSocket.last().drop());
+    expect(await screen.findByText("reconnecting…")).toBeInTheDocument();
+  });
 });
