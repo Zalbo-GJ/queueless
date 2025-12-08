@@ -46,4 +46,25 @@ describe("LandingPage", () => {
     await screen.findByRole("heading", { level: 1 });
     expect(screen.queryByRole("button", { name: "Open live demo" })).not.toBeInTheDocument();
   });
+
+  it("Open live demo starts a sandbox and opens the console", async () => {
+    vi.stubGlobal("WebSocket", FakeSocket);
+    let signedIn = false;
+    server.use(
+      http.get("/api/auth/demo", () => HttpResponse.json({ enabled: true })),
+      http.post("/api/auth/demo", () => {
+        signedIn = true;
+        return HttpResponse.json({ user: me.user, business: me.business }, { status: 201 });
+      }),
+      http.get("/api/auth/me", () =>
+        signedIn ? HttpResponse.json(me) : HttpResponse.json({ detail: "not_authenticated" }, { status: 401 }),
+      ),
+      http.get("/api/public/businesses/demo", () => HttpResponse.json({ name: "Demo", is_open: true, services: [] })),
+    );
+    renderAt("/");
+    await userEvent.click(await screen.findByRole("button", { name: "Open live demo" }));
+    expect(await screen.findByRole("heading", { name: "Console" })).toBeInTheDocument();
+    expect(signedIn).toBe(true);
+    vi.unstubAllGlobals();
+  });
 });
