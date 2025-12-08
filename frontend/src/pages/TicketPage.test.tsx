@@ -169,4 +169,15 @@ describe("TicketPage", () => {
     await screen.findByText("A-042");
     expect(screen.queryByRole("heading", { name: "Updates" })).not.toBeInTheDocument();
   });
+
+  it("hides push prompt when key is null", async () => {
+    vi.stubGlobal("PushManager", class {});
+    renderAt("/t/tok");
+    push(view());
+    await screen.findByText("A-042");
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(screen.queryByRole("button", { name: "Turn on notifications" })).not.toBeInTheDocument();
+  });
 });
