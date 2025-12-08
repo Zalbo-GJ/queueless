@@ -1,0 +1,63 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { server } from "../test/server";
+import { FakeSocket } from "../test/fakeSocket";
+import { AppRoutes } from "../App";
+import type { TicketView } from "../api/types";
+
+function renderAt(path: string) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[path]}>
+        <AppRoutes />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+const view = (o: Partial<TicketView> = {}): TicketView => ({
+  display_code: "A-042",
+  service_name: "Haircut",
+  status: "waiting",
+  position: 3,
+  eta: { position: 3, p10_min: 12, p50_min: 16, p90_min: 20 },
+  counter_name: null,
+  queue_open: true,
+  notifications: [],
+  travel_time_min: null,
+  leave_at: null,
+  still_coming_pending: false,
+  ...o,
+});
+
+const push = (v: TicketView) =>
+  act(() => {
+    FakeSocket.last().open();
+    FakeSocket.last().send_({ type: "snapshot", event: "tick", data: v });
+  });
+
+beforeEach(() => {
+  FakeSocket.reset();
+  vi.stubGlobal("WebSocket", FakeSocket);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("TicketPage", () => {
+  it("shows position, code, ETA and live indicator when waiting", async () => {
+    renderAt("/t/tok");
+    expect(FakeSocket.last().url).toMatch(/\/ws\/tickets\/tok$/);
+    push(view());
+    expect(await screen.findByText("A-042")).toBeInTheDocument();
+    expect(screen.getByText("You're #3 in line")).toBeInTheDocument();
+    expect(screen.getByText("12–20 min")).toBeInTheDocument();
+    expect(screen.getByText("live")).toBeInTheDocument();
+  });
+});
