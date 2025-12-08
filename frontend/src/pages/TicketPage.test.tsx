@@ -180,4 +180,34 @@ describe("TicketPage", () => {
     });
     expect(screen.queryByRole("button", { name: "Turn on notifications" })).not.toBeInTheDocument();
   });
+
+  it("offers push when a key exists and subscribes", async () => {
+    vi.stubGlobal("PushManager", class {});
+    vi.stubGlobal("Notification", { permission: "default", requestPermission: vi.fn().mockResolvedValue("granted") });
+    const subscribe = vi.fn().mockResolvedValue({
+      toJSON: () => ({ endpoint: "https://push/x", keys: { p256dh: "p", auth: "a" } }),
+    });
+    vi.stubGlobal("navigator", {
+      ...navigator,
+      serviceWorker: { register: vi.fn().mockResolvedValue({ pushManager: { subscribe } }), ready: Promise.resolve({ pushManager: { subscribe } }) },
+    });
+    let body: unknown;
+    server.use(
+      http.get("/api/public/push/key", () => HttpResponse.json({ public_key: "AQAB" })),
+      http.post("/api/public/tickets/tok/push-subscriptions", async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ ok: true }, { status: 201 });
+      }),
+    );
+    const user = userEvent.setup();
+    renderAt("/t/tok");
+    push(view());
+    await user.click(await screen.findByRole("button", { name: "Turn on notifications" }));
+    expect(await screen.findByText("Notifications are on")).toBeInTheDocument();
+    expect(body).toEqual({ endpoint: "https://push/x", keys: { p256dh: "p", auth: "a" } });
+    expect(subscribe).toHaveBeenCalledWith(expect.objectContaining({ userVisibleOnly: true }));
+  });
+});
+
+describe("TicketPage in a demo sandbox", () => {
 });
