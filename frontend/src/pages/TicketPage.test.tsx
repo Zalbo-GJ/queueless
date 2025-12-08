@@ -125,4 +125,11 @@ describe("TicketPage", () => {
     expect(await screen.findByText(`Leave by ${hhmm}`)).toBeInTheDocument();
     expect(body).toEqual({ travel_time_min: 20 });
   });
+
+  it("shows Leave now when leave_at is past", async () => {
+    renderAt("/t/tok");
+    push(view({ travel_time_min: 20, leave_at: new Date(Date.now() - 60_000).toISOString() }));
+    expect(await screen.findByText("Leave now")).toBeInTheDocument();
+    expect(screen.queryByText(/Leave by/)).not.toBeInTheDocument();
+  });
 });
