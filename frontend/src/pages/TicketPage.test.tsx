@@ -210,4 +210,10 @@ describe("TicketPage", () => {
 });
 
 describe("TicketPage in a demo sandbox", () => {
+  it("shows the demo banner", async () => {
+    renderAt("/t/tok");
+    push(view({ demo: { sim_now: "2026-11-20T10:00:00Z", scale: 10 } }));
+    expect(await screen.findByText("Demo time runs 10× faster")).toBeInTheDocument();
+    expect(screen.getByText("Demo clock 10:00")).toBeInTheDocument();
+  });
 });
