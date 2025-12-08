@@ -67,4 +67,15 @@ describe("TicketPage", () => {
     expect(await screen.findByText("It's your turn — go to Counter 2")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /cancel/i })).toBeInTheDocument();
   });
+
+  it("shows closed-queue note and hides cancel when serving", async () => {
+    renderAt("/t/tok");
+    push(view({ queue_open: false }));
+    expect(
+      await screen.findByText("The queue is closed for new arrivals — you'll still be served."),
+    ).toBeInTheDocument();
+    push(view({ status: "serving", counter_name: "Counter 1", position: null, eta: null }));
+    expect(await screen.findByText(/being served/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /cancel/i })).not.toBeInTheDocument();
+  });
 });
