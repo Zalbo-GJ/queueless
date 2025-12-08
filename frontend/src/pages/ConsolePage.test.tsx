@@ -212,4 +212,14 @@ describe("ConsolePage in a demo sandbox", () => {
     expect(posted).toEqual({ running: true });
     expect(await screen.findByRole("button", { name: "Pause simulation" })).toBeInTheDocument();
   });
+
+  it("marks a simulator-driven counter Simulated and hides its buttons", async () => {
+    server.use(http.get("/api/demo/state", () => HttpResponse.json(state({ running: true }))));
+    renderAt("/app/console");
+    await screen.findByRole("heading", { name: "Console" });
+    push(snap([counter()]));
+    expect(await screen.findByText("Simulated")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Call next" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Pause counter" })).not.toBeInTheDocument();
+  });
 });
