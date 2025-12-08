@@ -65,4 +65,19 @@ describe("JoinPage", () => {
     const input = await screen.findByLabelText(/your name/i);
     expect(input).toHaveAttribute("maxLength", "60");
   });
+
+  it("shows closed message on 409 queue_closed", async () => {
+    server.use(
+      http.get("/api/public/businesses/cafe", () => HttpResponse.json(biz)),
+      http.post("/api/public/businesses/cafe/tickets", () =>
+        HttpResponse.json({ detail: "queue_closed" }, { status: 409 }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderAt("/b/cafe");
+    await user.click(await screen.findByLabelText(/haircut/i));
+    await user.type(screen.getByLabelText(/your name/i), "Sam");
+    await user.click(screen.getByRole("button", { name: /join the queue/i }));
+    expect(await screen.findByText("This queue is closed right now")).toBeInTheDocument();
+  });
 });
