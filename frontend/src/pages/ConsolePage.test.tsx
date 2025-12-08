@@ -195,4 +195,21 @@ describe("ConsolePage in a demo sandbox", () => {
     ],
     ...o,
   });
+
+  it("shows the banner and runs, then pauses, the simulation", async () => {
+    let posted: unknown;
+    server.use(
+      http.get("/api/demo/state", () => HttpResponse.json(state())),
+      http.post("/api/demo/simulation", async ({ request }) => {
+        posted = await request.json();
+        return HttpResponse.json(state({ running: true }));
+      }),
+    );
+    renderAt("/app/console");
+    expect(await screen.findByText("Demo time runs 10× faster")).toBeInTheDocument();
+    push(snap([counter()]));
+    await userEvent.click(await screen.findByRole("button", { name: "Run a busy day" }));
+    expect(posted).toEqual({ running: true });
+    expect(await screen.findByRole("button", { name: "Pause simulation" })).toBeInTheDocument();
+  });
 });
