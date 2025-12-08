@@ -159,4 +159,40 @@ describe("ConsolePage", () => {
     act(() => FakeSocket.last().drop(4401));
     expect(await screen.findByRole("heading", { name: "Log in" })).toBeInTheDocument();
   });
+
+  it("shows grace countdown", async () => {
+    const now = new Date("2026-11-21T09:10:00Z");
+    vi.useFakeTimers({ shouldAdvanceTime: true, now });
+    try {
+      renderAt("/app/console");
+      await screen.findByRole("heading", { name: "Console" });
+      push(snap([counter({ current: ticket({ called_at: "2026-11-21T09:09:00Z" }) })]));
+      expect(await screen.findByText("Auto no-show in 2:00")).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(screen.getByText("Auto no-show in 1:59")).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(130_000);
+      });
+      expect(screen.getByText("Removing…")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("ConsolePage in a demo sandbox", () => {
+  const state = (o: Record<string, unknown> = {}) => ({
+    sim_now: "2026-11-20T10:00:00Z",
+    scale: 10,
+    running: false,
+    taken_over: [] as string[],
+    expires_at: "2099-01-01T00:00:00Z",
+    counters: [
+      { id: "c1", name: "Counter 1" },
+      { id: "c2", name: "Counter 2" },
+    ],
+    ...o,
+  });
 });
