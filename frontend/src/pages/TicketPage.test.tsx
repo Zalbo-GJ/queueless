@@ -60,4 +60,11 @@ describe("TicketPage", () => {
     expect(screen.getByText("12–20 min")).toBeInTheDocument();
     expect(screen.getByText("live")).toBeInTheDocument();
   });
+
+  it("shows the counter when called", async () => {
+    renderAt("/t/tok");
+    push(view({ status: "called", counter_name: "Counter 2", position: null, eta: null }));
+    expect(await screen.findByText("It's your turn — go to Counter 2")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /cancel/i })).toBeInTheDocument();
+  });
 });
