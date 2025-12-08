@@ -85,4 +85,10 @@ describe("TicketPage", () => {
     act(() => FakeSocket.last().drop());
     expect(await screen.findByText("reconnecting…")).toBeInTheDocument();
   });
+
+  it("shows not-found when the server closes with 4404", async () => {
+    renderAt("/t/nope");
+    act(() => FakeSocket.last().drop(4404));
+    expect(await screen.findByText("We couldn't find this ticket")).toBeInTheDocument();
+  });
 });
