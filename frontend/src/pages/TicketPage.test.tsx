@@ -216,4 +216,18 @@ describe("TicketPage in a demo sandbox", () => {
     expect(await screen.findByText("Demo time runs 10× faster")).toBeInTheDocument();
     expect(screen.getByText("Demo clock 10:00")).toBeInTheDocument();
   });
+
+  it("judges Leave by against demo time, not the phone's clock", async () => {
+    // demo time is a day behind real time: 10:30 demo is still ahead of 10:00 demo
+    renderAt("/t/tok");
+    push(
+      view({
+        travel_time_min: 20,
+        leave_at: "2026-11-20T10:30:00Z",
+        demo: { sim_now: "2026-11-20T10:00:00Z", scale: 10 },
+      }),
+    );
+    expect(await screen.findByText("Leave by 10:30")).toBeInTheDocument();
+    expect(screen.queryByText("Leave now")).not.toBeInTheDocument();
+  });
 });
