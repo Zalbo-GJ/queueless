@@ -146,4 +146,20 @@ describe("TicketPage", () => {
     push(view({ still_coming_pending: false }));
     expect(screen.queryByText("Are you still coming?")).not.toBeInTheDocument();
   });
+
+  it("renders the updates feed", async () => {
+    renderAt("/t/tok");
+    push(
+      view({
+        notifications: [
+          { kind: "almost", text: "You're #2 in line at Salon — get ready.", at: "2026-11-21T10:05:00Z" },
+          { kind: "joined", text: "You're in line for Haircut — ticket A-042.", at: "2026-11-21T10:00:00Z" },
+        ],
+      }),
+    );
+    expect(await screen.findByRole("heading", { name: "Updates" })).toBeInTheDocument();
+    const items = screen.getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("get ready");
+    expect(items[1]).toHaveTextContent("ticket A-042");
+  });
 });
