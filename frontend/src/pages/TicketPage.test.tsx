@@ -106,4 +106,23 @@ describe("TicketPage", () => {
     expect(await screen.findByText(/you left the queue/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /cancel/i })).not.toBeInTheDocument();
   });
+
+  it("shows leave-by time after saving travel time", async () => {
+    const leaveAt = new Date(Date.now() + 3600_000);
+    let body: unknown;
+    server.use(
+      http.post("/api/public/tickets/tok/travel", async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json(view({ travel_time_min: 20, leave_at: leaveAt.toISOString() }));
+      }),
+    );
+    const user = userEvent.setup();
+    renderAt("/t/tok");
+    push(view());
+    await user.type(await screen.findByLabelText("How long does it take you to get here? (minutes)"), "20");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const hhmm = `${String(leaveAt.getHours()).padStart(2, "0")}:${String(leaveAt.getMinutes()).padStart(2, "0")}`;
+    expect(await screen.findByText(`Leave by ${hhmm}`)).toBeInTheDocument();
+    expect(body).toEqual({ travel_time_min: 20 });
+  });
 });
