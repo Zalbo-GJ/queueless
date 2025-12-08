@@ -230,4 +230,11 @@ describe("TicketPage in a demo sandbox", () => {
     expect(await screen.findByText("Leave by 10:30")).toBeInTheDocument();
     expect(screen.queryByText("Leave now")).not.toBeInTheDocument();
   });
+
+  it("shows no banner for a normal business", async () => {
+    renderAt("/t/tok");
+    push(view());
+    await screen.findByText("A-042");
+    expect(screen.queryByText("Demo time runs 10× faster")).not.toBeInTheDocument();
+  });
 });
