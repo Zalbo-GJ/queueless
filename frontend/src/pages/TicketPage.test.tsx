@@ -162,4 +162,11 @@ describe("TicketPage", () => {
     expect(items[0]).toHaveTextContent("get ready");
     expect(items[1]).toHaveTextContent("ticket A-042");
   });
+
+  it("hides the updates feed when empty", async () => {
+    renderAt("/t/tok");
+    push(view());
+    await screen.findByText("A-042");
+    expect(screen.queryByRole("heading", { name: "Updates" })).not.toBeInTheDocument();
+  });
 });
