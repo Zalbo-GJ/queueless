@@ -241,4 +241,13 @@ describe("ConsolePage in a demo sandbox", () => {
     expect(screen.getByRole("button", { name: "Call next" })).toBeInTheDocument();
     expect(screen.queryByText("Simulated")).not.toBeInTheDocument();
   });
+
+  it("shows no demo controls for a normal business", async () => {
+    renderAt("/app/console");
+    await screen.findByRole("heading", { name: "Console" });
+    push(snap([counter()]));
+    await screen.findByRole("button", { name: "Call next" });
+    expect(screen.queryByRole("button", { name: "Run a busy day" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Demo time runs 10× faster")).not.toBeInTheDocument();
+  });
 });
