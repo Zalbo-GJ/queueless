@@ -220,4 +220,24 @@ describe("DashboardPage", () => {
     await screen.findByText("No tickets in this period yet.");
     expect(screen.queryByRole("heading", { name: "Served per hour" })).not.toBeInTheDocument();
   });
+
+  it("keeps the previous data while a new range loads", async () => {
+    server.use(
+      me("owner"),
+      http.get("/api/dashboard", async ({ request }) => {
+        const from = new URL(request.url).searchParams.get("from");
+        const t = new URL(request.url).searchParams.get("to");
+        if (from !== t) await new Promise((r) => setTimeout(r, 200));
+        return HttpResponse.json(dash());
+      }),
+    );
+    renderAt("/app/dashboard");
+    await waitFor(() => expect(tile("Tickets")).toHaveTextContent("40"));
+    await userEvent.click(screen.getByRole("button", { name: "Last 7 days" }));
+    expect(screen.queryByRole("status", { name: "Loading" })).not.toBeInTheDocument();
+    expect(tile("Tickets")).toHaveTextContent("40");
+  });
+});
+
+describe("DashboardPage while a new range loads", () => {
 });
