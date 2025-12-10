@@ -93,4 +93,13 @@ describe("DashboardPage", () => {
       expect(within(tile(l)).getByText("—")).toBeInTheDocument();
     }
   });
+
+  it("empty period", async () => {
+    const empty = { ...kpis, tickets: 0, served: 0 };
+    server.use(me("owner"), http.get("/api/dashboard", () => HttpResponse.json(dash({ kpis: empty, services: [], staff: [] }))));
+    renderAt("/app/dashboard");
+    expect(await screen.findByText("No tickets in this period yet.")).toBeInTheDocument();
+    expect(screen.queryByText("By service")).not.toBeInTheDocument();
+    expect(screen.queryByText("By staff member")).not.toBeInTheDocument();
+  });
 });
