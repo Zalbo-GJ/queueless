@@ -146,4 +146,46 @@ describe("DashboardPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Only the business owner can view the dashboard.");
     expect(screen.queryByRole("link", { name: "Dashboard" })).not.toBeInTheDocument();
   });
+
+  it("renders the three charts with captions", async () => {
+    const perHour = Array(24).fill(0);
+    perHour[9] = 2;
+    perHour[11] = 1;
+    server.use(
+      me("owner"),
+      http.get("/api/dashboard", () =>
+        HttpResponse.json(
+          dash({
+            queue_length: [
+              { time: "09:15", waiting: 1 },
+              { time: "09:30", waiting: 2.0 },
+              { time: "09:45", waiting: 0.5 },
+            ],
+            served_per_hour: perHour,
+            accuracy: {
+              points: [
+                { predicted_s: 300, actual_s: 360, within: true },
+                { predicted_s: 600, actual_s: 900, within: false },
+              ],
+              mae_s: 125,
+              within_range_pct: 75,
+            },
+          }),
+        ),
+      ),
+    );
+    renderAt("/app/dashboard");
+    for (const h of ["Queue length through the day", "Served per hour", "Predicted vs actual wait"]) {
+      expect(await screen.findByRole("heading", { name: h })).toBeInTheDocument();
+    }
+    expect(screen.getByText("Busiest at 09:30 with 2 waiting")).toBeInTheDocument();
+    expect(screen.getByText("3 served")).toBeInTheDocument();
+    expect(screen.getByText("Average error 2 min · 75% within the predicted range")).toBeInTheDocument();
+    expect(screen.queryByText("Not enough data yet.")).not.toBeInTheDocument();
+    for (const h of ["Queue length through the day", "Served per hour", "Predicted vs actual wait"]) {
+      expect(screen.getByRole("figure", { name: h })).toBeInTheDocument();
+    }
+    expect(screen.getByText(/Within predicted range$/, { selector: "li" })).toBeInTheDocument();
+    expect(screen.getByText(/Outside predicted range$/, { selector: "li" })).toBeInTheDocument();
+  });
 });
