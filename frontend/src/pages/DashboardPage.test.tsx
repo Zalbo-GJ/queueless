@@ -284,4 +284,10 @@ describe("date helpers", () => {
     expect(addDays("2026-12-31", 1)).toBe("2027-01-01");
     expect(addDays("2026-01-01", -1)).toBe("2025-12-31");
   });
+
+  it("presetRange spans the right days", () => {
+    expect(presetRange("today", "2028-03-01")).toEqual(["2028-03-01", "2028-03-01"]);
+    expect(presetRange("7d", "2028-03-03")).toEqual(["2028-02-26", "2028-03-03"]);
+    expect(presetRange("30d", "2027-01-10")).toEqual(["2026-12-12", "2027-01-10"]);
+  });
 });
