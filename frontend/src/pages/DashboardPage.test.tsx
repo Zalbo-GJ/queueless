@@ -240,4 +240,41 @@ describe("DashboardPage", () => {
 });
 
 describe("DashboardPage while a new range loads", () => {
+  it("marks the previous numbers as updating until the new range arrives", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    server.use(
+      me("owner"),
+      http.get("/api/dashboard", async ({ request }) => {
+        const from = new URL(request.url).searchParams.get("from");
+        const t = new URL(request.url).searchParams.get("to");
+        if (from === t) return HttpResponse.json(dash());
+        await gate;
+        return HttpResponse.json(dash({ kpis: { ...kpis, tickets: 280 } }));
+      }),
+    );
+    renderAt("/app/dashboard");
+    await waitFor(() => expect(tile("Tickets")).toHaveTextContent("40"));
+    const region = screen.getByRole("region", { name: "Dashboard results" });
+    expect(region).toHaveAttribute("aria-busy", "false");
+    expect(screen.queryByText("Updating…")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Last 7 days" }));
+    const status = await screen.findByText("Updating…");
+    expect(status).toHaveAttribute("role", "status");
+    expect(status).toHaveAttribute("aria-live", "polite");
+    expect(region).toHaveAttribute("aria-busy", "true");
+    expect(region.className).toMatch(/opacity-/);
+    expect(tile("Tickets")).toHaveTextContent("40");
+
+    release();
+    await waitFor(() => expect(tile("Tickets")).toHaveTextContent("280"));
+    expect(screen.queryByText("Updating…")).not.toBeInTheDocument();
+    expect(region).toHaveAttribute("aria-busy", "false");
+    expect(region.className).not.toMatch(/opacity-/);
+  });
+});
+
+describe("date helpers", () => {
+  afterEach(() => vi.useRealTimers());
 });
