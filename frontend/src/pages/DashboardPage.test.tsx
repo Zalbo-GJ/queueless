@@ -212,4 +212,12 @@ describe("DashboardPage", () => {
     await screen.findByRole("heading", { name: "Queue length through the day" });
     expect(screen.getAllByText("Not enough data yet.")).toHaveLength(3);
   });
+
+  it("charts are hidden in the empty period", async () => {
+    const empty = { ...kpis, tickets: 0, served: 0 };
+    server.use(me("owner"), http.get("/api/dashboard", () => HttpResponse.json(dash({ kpis: empty }))));
+    renderAt("/app/dashboard");
+    await screen.findByText("No tickets in this period yet.");
+    expect(screen.queryByRole("heading", { name: "Served per hour" })).not.toBeInTheDocument();
+  });
 });
