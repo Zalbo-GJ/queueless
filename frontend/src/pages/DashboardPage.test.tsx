@@ -290,4 +290,12 @@ describe("date helpers", () => {
     expect(presetRange("7d", "2028-03-03")).toEqual(["2028-02-26", "2028-03-03"]);
     expect(presetRange("30d", "2027-01-10")).toEqual(["2026-12-12", "2027-01-10"]);
   });
+
+  it("localToday uses the given timezone", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-22T20:00:00Z"));
+    expect(localToday("Pacific/Auckland")).toBe("2026-11-23");
+    expect(localToday("America/Los_Angeles")).toBe("2026-11-22");
+    expect(localToday("UTC")).toBe("2026-11-22");
+  });
 });
