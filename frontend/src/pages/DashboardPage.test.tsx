@@ -188,4 +188,21 @@ describe("DashboardPage", () => {
     expect(screen.getByText(/Within predicted range$/, { selector: "li" })).toBeInTheDocument();
     expect(screen.getByText(/Outside predicted range$/, { selector: "li" })).toBeInTheDocument();
   });
+
+  it("rounds the busiest caption to one decimal and shows a dash for a missing percentage", async () => {
+    server.use(
+      me("owner"),
+      http.get("/api/dashboard", () =>
+        HttpResponse.json(
+          dash({
+            queue_length: [{ time: "10:00", waiting: 1.26 }],
+            accuracy: { points: [{ predicted_s: 300, actual_s: 360, within: true }], mae_s: 125, within_range_pct: null },
+          }),
+        ),
+      ),
+    );
+    renderAt("/app/dashboard");
+    expect(await screen.findByText("Busiest at 10:00 with 1.3 waiting")).toBeInTheDocument();
+    expect(screen.getByText("Average error 2 min · — within the predicted range")).toBeInTheDocument();
+  });
 });
