@@ -83,4 +83,14 @@ describe("DashboardPage", () => {
     ];
     for (const [l, v] of expected) expect(within(tile(l)).getByText(v)).toBeInTheDocument();
   });
+
+  it("null values render a dash", async () => {
+    const nulls = { tickets: 3, served: 0, avg_wait_s: null, p90_wait_s: null, no_show_rate: null, cancel_rate: null, mae_s: null, within_range_pct: null };
+    server.use(me("owner"), http.get("/api/dashboard", () => HttpResponse.json(dash({ kpis: nulls }))));
+    renderAt("/app/dashboard");
+    await waitFor(() => expect(tile("Tickets")).toHaveTextContent("3"));
+    for (const l of ["Average wait", "90% waited less than", "No-shows", "Cancelled", "Prediction error", "Within predicted range"]) {
+      expect(within(tile(l)).getByText("—")).toBeInTheDocument();
+    }
+  });
 });
