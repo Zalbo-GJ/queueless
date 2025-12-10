@@ -205,4 +205,11 @@ describe("DashboardPage", () => {
     expect(await screen.findByText("Busiest at 10:00 with 1.3 waiting")).toBeInTheDocument();
     expect(screen.getByText("Average error 2 min · — within the predicted range")).toBeInTheDocument();
   });
+
+  it("charts show not enough data", async () => {
+    server.use(me("owner"), http.get("/api/dashboard", () => HttpResponse.json(dash())));
+    renderAt("/app/dashboard");
+    await screen.findByRole("heading", { name: "Queue length through the day" });
+    expect(screen.getAllByText("Not enough data yet.")).toHaveLength(3);
+  });
 });
