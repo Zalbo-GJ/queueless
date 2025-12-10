@@ -102,4 +102,26 @@ describe("DashboardPage", () => {
     expect(screen.queryByText("By service")).not.toBeInTheDocument();
     expect(screen.queryByText("By staff member")).not.toBeInTheDocument();
   });
+
+  it("preset changes the range", async () => {
+    const urls: URL[] = [];
+    server.use(
+      me("owner"),
+      http.get("/api/dashboard", ({ request }) => {
+        urls.push(new URL(request.url));
+        return HttpResponse.json(dash());
+      }),
+    );
+    renderAt("/app/dashboard");
+    const today = localToday(TZ);
+    await screen.findByRole("button", { name: "Today", pressed: true });
+    await userEvent.click(screen.getByRole("button", { name: "Last 7 days" }));
+    expect(screen.getByRole("button", { name: "Last 7 days" })).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => expect(urls.length).toBeGreaterThanOrEqual(2));
+    const last = urls[urls.length - 1];
+    const d = new Date(`${today}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - 6);
+    expect(last.searchParams.get("from")).toBe(d.toISOString().slice(0, 10));
+    expect(last.searchParams.get("to")).toBe(today);
+  });
 });
