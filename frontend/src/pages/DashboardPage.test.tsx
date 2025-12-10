@@ -1,0 +1,86 @@
+import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
+import { render, screen, within, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { server } from "../test/server";
+import { AppRoutes } from "../App";
+import { localToday, addDays, presetRange } from "./dashboard/RangePicker";
+
+function renderAt(path: string) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[path]}>
+        <AppRoutes />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+const TZ = "Pacific/Auckland";
+const me = (role: "owner" | "staff") =>
+  http.get("/api/auth/me", () =>
+    HttpResponse.json({
+      user: { id: "u1", email: "a@b.co" },
+      business: { id: "b1", slug: "cafe", name: "Cafe", timezone: TZ },
+      role,
+      must_change_password: false,
+    }),
+  );
+
+const kpis = {
+  tickets: 40,
+  served: 34,
+  avg_wait_s: 750,
+  p90_wait_s: 1200,
+  no_show_rate: 0.25,
+  cancel_rate: 0.1,
+  mae_s: 125,
+  within_range_pct: 75,
+};
+
+const dash = (over: Record<string, unknown> = {}) => ({
+  from: "2026-11-22",
+  to: "2026-11-22",
+  timezone: TZ,
+  kpis,
+  services: [{ service_id: "s1", name: "Haircut", tickets: 30, served: 25, avg_wait_s: 600, avg_service_s: 1500 }],
+  staff: [{ user_id: "u1", email: "ann@cafe.co", served: 21, avg_service_s: 900 }],
+  queue_length: [],
+  served_per_hour: Array(24).fill(0),
+  accuracy: { points: [], mae_s: null, within_range_pct: null },
+  ...over,
+});
+
+beforeEach(() => {
+  vi.stubGlobal("WebSocket", class { close() {} });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+function tile(label: string) {
+  const el = Array.from(document.querySelectorAll<HTMLElement>("[data-tile]")).find((t) => t.querySelector("dt")?.textContent === label);
+  if (!el) throw new Error(`no tile ${label}`);
+  return el;
+}
+
+describe("DashboardPage", () => {
+  it("shows KPI tiles", async () => {
+    server.use(me("owner"), http.get("/api/dashboard", () => HttpResponse.json(dash())));
+    renderAt("/app/dashboard");
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+    await waitFor(() => expect(tile("Tickets")).toHaveTextContent("40"));
+    const expected: [string, string][] = [
+      ["Tickets", "40"],
+      ["Served", "34"],
+      ["Average wait", "13 min"],
+      ["90% waited less than", "20 min"],
+      ["No-shows", "25%"],
+      ["Cancelled", "10%"],
+      ["Prediction error", "2 min"],
+      ["Within predicted range", "75%"],
+    ];
+    for (const [l, v] of expected) expect(within(tile(l)).getByText(v)).toBeInTheDocument();
+  });
+});
