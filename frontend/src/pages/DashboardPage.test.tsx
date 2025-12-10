@@ -135,4 +135,15 @@ describe("DashboardPage", () => {
     const srow = within(staff).getByText("ann@cafe.co").closest("tr") as HTMLElement;
     expect(within(srow).getByText("21")).toBeInTheDocument();
   });
+
+  it("staff cannot see the tab", async () => {
+    server.use(
+      me("staff"),
+      http.get("/api/dashboard", () => HttpResponse.json({ detail: "owner_required" }, { status: 403 })),
+      http.get("/api/queue", () => HttpResponse.json({}, { status: 500 })),
+    );
+    renderAt("/app/dashboard");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Only the business owner can view the dashboard.");
+    expect(screen.queryByRole("link", { name: "Dashboard" })).not.toBeInTheDocument();
+  });
 });
