@@ -124,4 +124,15 @@ describe("DashboardPage", () => {
     expect(last.searchParams.get("from")).toBe(d.toISOString().slice(0, 10));
     expect(last.searchParams.get("to")).toBe(today);
   });
+
+  it("tables", async () => {
+    server.use(me("owner"), http.get("/api/dashboard", () => HttpResponse.json(dash())));
+    renderAt("/app/dashboard");
+    const svc = await screen.findByRole("region", { name: "By service" });
+    const row = within(svc).getByText("Haircut").closest("tr") as HTMLElement;
+    for (const t of ["30", "25", "10 min", "25 min"]) expect(within(row).getByText(t)).toBeInTheDocument();
+    const staff = screen.getByRole("region", { name: "By staff member" });
+    const srow = within(staff).getByText("ann@cafe.co").closest("tr") as HTMLElement;
+    expect(within(srow).getByText("21")).toBeInTheDocument();
+  });
 });
