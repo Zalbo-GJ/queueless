@@ -277,4 +277,11 @@ describe("DashboardPage while a new range loads", () => {
 
 describe("date helpers", () => {
   afterEach(() => vi.useRealTimers());
+
+  it("addDays crosses month, year and leap-day boundaries", () => {
+    expect(addDays("2028-03-01", -1)).toBe("2028-02-29");
+    expect(addDays("2027-03-01", -1)).toBe("2027-02-28");
+    expect(addDays("2026-12-31", 1)).toBe("2027-01-01");
+    expect(addDays("2026-01-01", -1)).toBe("2025-12-31");
+  });
 });
