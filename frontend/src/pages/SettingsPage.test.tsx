@@ -145,4 +145,23 @@ describe("SettingsPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save business" }));
     await vi.waitFor(() => expect(patched?.settings.still_coming_unseen_s).toBe(2700));
   });
+
+  it("close and cancel reports count", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    server.use(
+      me("owner"),
+      http.get("/api/business", () =>
+        HttpResponse.json({ id: "b1", slug: "cafe", name: "Cafe", timezone: "UTC", opening_hours: {}, settings: {}, queue_is_open: true }),
+      ),
+      http.get("/api/business/services", () => HttpResponse.json([])),
+      http.get("/api/business/counters", () => HttpResponse.json([])),
+      http.get("/api/business/staff", () => HttpResponse.json([])),
+      http.post("/api/business/queue/close-and-cancel", () => HttpResponse.json({ is_open: false, cancelled: 4 })),
+    );
+    renderAt("/app/settings");
+    await userEvent.click(await screen.findByRole("button", { name: "Close and cancel remaining" }));
+    expect(window.confirm).toHaveBeenCalledWith("Close the queue and cancel everyone still waiting? They'll be notified.");
+    expect(await screen.findByText("Queue is closed")).toBeInTheDocument();
+    expect(screen.getByText("Cancelled 4 tickets")).toBeInTheDocument();
+  });
 });
