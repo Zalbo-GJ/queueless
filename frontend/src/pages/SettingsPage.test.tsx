@@ -109,4 +109,40 @@ describe("SettingsPage", () => {
     renderAt("/app/settings");
     expect(await screen.findByRole("heading", { name: "Console" })).toBeInTheDocument();
   });
+
+  it("saves still-coming thresholds", async () => {
+    let patched: { settings: Record<string, number> } | undefined;
+    server.use(
+      me("owner"),
+      http.get("/api/business", () =>
+        HttpResponse.json({ id: "b1", slug: "cafe", name: "Cafe", timezone: "UTC", opening_hours: {}, settings: {}, queue_is_open: true }),
+      ),
+      http.get("/api/business/services", () => HttpResponse.json([])),
+      http.get("/api/business/counters", () => HttpResponse.json([])),
+      http.get("/api/business/staff", () => HttpResponse.json([])),
+      http.patch("/api/business", async ({ request }) => {
+        patched = (await request.json()) as { settings: Record<string, number> };
+        return HttpResponse.json({});
+      }),
+    );
+    renderAt("/app/settings");
+    const unseen = await screen.findByLabelText("Ask if not seen for (minutes)");
+    expect(unseen).toHaveValue(30);
+    expect(screen.getByLabelText("Still-coming check at position")).toHaveValue(2);
+    expect(screen.getByLabelText("Reply time (minutes)")).toHaveValue(5);
+    expect(screen.getByLabelText("Leave-home buffer (minutes)")).toHaveValue(5);
+    await userEvent.click(screen.getByRole("button", { name: "Save business" }));
+    await screen.findByText("Saved");
+    expect(patched?.settings).toMatchObject({
+      grace_period_s: 180,
+      still_coming_position: 2,
+      still_coming_unseen_s: 1800,
+      still_coming_reply_s: 300,
+      leave_buffer_min: 5,
+    });
+    await userEvent.clear(unseen);
+    await userEvent.type(unseen, "45");
+    await userEvent.click(screen.getByRole("button", { name: "Save business" }));
+    await vi.waitFor(() => expect(patched?.settings.still_coming_unseen_s).toBe(2700));
+  });
 });
