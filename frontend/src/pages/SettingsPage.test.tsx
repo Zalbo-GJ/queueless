@@ -75,4 +75,29 @@ describe("SettingsPage", () => {
     expect((await screen.findAllByText("Beard trim")).length).toBeGreaterThan(0);
     expect(posted).toEqual({ name: "Beard trim", prefix: "B", default_duration_s: 480 });
   });
+
+  it("shows today's queue state on load and after toggling", async () => {
+    server.use(
+      me("owner"),
+      http.get("/api/business", () =>
+        HttpResponse.json({
+          id: "b1",
+          slug: "cafe",
+          name: "Cafe",
+          timezone: "UTC",
+          opening_hours: {},
+          settings: {},
+          queue_is_open: false,
+        }),
+      ),
+      http.get("/api/business/services", () => HttpResponse.json([])),
+      http.get("/api/business/counters", () => HttpResponse.json([])),
+      http.get("/api/business/staff", () => HttpResponse.json([])),
+      http.post("/api/business/queue/open", () => HttpResponse.json({ date: "2026-11-23", is_open: true })),
+    );
+    renderAt("/app/settings");
+    expect(await screen.findByText("Queue is closed")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Open queue" }));
+    expect(await screen.findByText("Queue is open")).toBeInTheDocument();
+  });
 });
