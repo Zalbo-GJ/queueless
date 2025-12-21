@@ -1,0 +1,78 @@
+import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { server } from "../test/server";
+import { FakeSocket } from "../test/fakeSocket";
+import { AppRoutes } from "../App";
+
+function renderAt(path: string) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[path]}>
+        <AppRoutes />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+const me = (role: "owner" | "staff") =>
+  http.get("/api/auth/me", () =>
+    HttpResponse.json({
+      user: { id: "u1", email: "a@b.co" },
+      business: { id: "b1", slug: "cafe", name: "Cafe", timezone: "UTC" },
+      role,
+      must_change_password: false,
+    }),
+  );
+
+beforeEach(() => {
+  FakeSocket.reset();
+  vi.stubGlobal("WebSocket", FakeSocket);
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe("SettingsPage", () => {
+  it("adds a service and lists it", async () => {
+    let services = [
+      { id: "s1", name: "Haircut", prefix: "H", default_duration_s: 600, is_active: true },
+    ];
+    let posted: unknown;
+    server.use(
+      me("owner"),
+      http.get("/api/business", () =>
+        HttpResponse.json({
+          id: "b1",
+          slug: "cafe",
+          name: "Cafe",
+          timezone: "UTC",
+          opening_hours: { mon: [["09:00", "17:00"]] },
+          settings: { grace_period_s: 120, skip_places: 3 },
+          queue_is_open: true,
+        }),
+      ),
+      http.get("/api/business/services", () => HttpResponse.json(services)),
+      http.get("/api/business/counters", () => HttpResponse.json([])),
+      http.get("/api/business/staff", () => HttpResponse.json([])),
+      http.post("/api/business/services", async ({ request }) => {
+        posted = await request.json();
+        const b = posted as { name: string; prefix: string; default_duration_s: number };
+        services = [...services, { id: "s2", is_active: true, ...b }];
+        return HttpResponse.json(services[1], { status: 201 });
+      }),
+    );
+    renderAt("/app/settings");
+    expect((await screen.findAllByText("Haircut")).length).toBeGreaterThan(0);
+    const form = screen.getByRole("form", { name: "Add service" });
+    await userEvent.type(within(form).getByLabelText("Name"), "Beard trim");
+    await userEvent.type(within(form).getByLabelText("Prefix"), "B");
+    await userEvent.clear(within(form).getByLabelText("Minutes per customer"));
+    await userEvent.type(within(form).getByLabelText("Minutes per customer"), "8");
+    await userEvent.click(within(form).getByRole("button", { name: "Add service" }));
+    expect((await screen.findAllByText("Beard trim")).length).toBeGreaterThan(0);
+    expect(posted).toEqual({ name: "Beard trim", prefix: "B", default_duration_s: 480 });
+  });
+});
