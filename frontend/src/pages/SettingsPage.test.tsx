@@ -100,4 +100,13 @@ describe("SettingsPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Open queue" }));
     expect(await screen.findByText("Queue is open")).toBeInTheDocument();
   });
+
+  it("staff role is redirected away from /app/settings to /app/console", async () => {
+    server.use(
+      me("staff"),
+      http.get("/api/public/businesses/cafe", () => HttpResponse.json({ name: "Cafe", is_open: true, services: [] })),
+    );
+    renderAt("/app/settings");
+    expect(await screen.findByRole("heading", { name: "Console" })).toBeInTheDocument();
+  });
 });
