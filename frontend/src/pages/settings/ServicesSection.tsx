@@ -80,3 +80,46 @@ function ServiceRow({ s }: { s: Service }) {
     </li>
   );
 }
+
+export default function ServicesSection() {
+  const qc = useQueryClient();
+  const services = useServices();
+  const [name, setName] = useState("");
+  const [prefix, setPrefix] = useState("");
+  const [mins, setMins] = useState("10");
+  const add = useMutation({
+    mutationFn: () =>
+      api("/api/business/services", {
+        method: "POST",
+        body: JSON.stringify({ name, prefix, default_duration_s: Math.round(Number(mins) * 60) }),
+      }),
+    onSuccess: () => {
+      setName("");
+      setPrefix("");
+      return qc.invalidateQueries({ queryKey: SERVICES_KEY });
+    },
+  });
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    add.mutate();
+  }
+
+  return (
+    <Card title="Services" description="What customers can line up for. The prefix starts each ticket number, e.g. H-001.">
+      {services.isError && <FormError>Could not load services.</FormError>}
+      <ul className="divide-y divide-line">{services.data?.map((s) => <ServiceRow key={s.id} s={s} />)}</ul>
+      <form aria-label="Add service" onSubmit={onSubmit} className="mt-4 rounded-2xl bg-slate-50 p-4">
+        <FormError>{add.isError ? apiMessage(add.error, ERRORS) : undefined}</FormError>
+        <div className="flex flex-wrap items-end gap-3">
+          <LabeledInput id="svc-name" label="Name" value={name} onChange={(e) => setName(e.target.value)} required />
+          <LabeledInput id="svc-prefix" label="Prefix" value={prefix} maxLength={2} onChange={(e) => setPrefix(e.target.value.toUpperCase())} required />
+          <LabeledInput id="svc-mins" label="Minutes per customer" type="number" min={1} value={mins} onChange={(e) => setMins(e.target.value)} required />
+          <button type="submit" className={btnPrimary} disabled={add.isPending}>
+            Add service
+          </button>
+        </div>
+      </form>
+    </Card>
+  );
+}
