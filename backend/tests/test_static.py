@@ -35,3 +35,13 @@ async def test_spa_routes_get_index(built: Path) -> None:
             assert r.status_code == 200
             assert "<title>QueueLess</title>" in r.text
             assert r.headers["cache-control"] == "no-cache"
+
+
+async def test_real_files_are_served(built: Path) -> None:
+    async with _client(built) as c:
+        js = await c.get("/assets/app-abc123.js")
+        assert js.text == "console.log(1)"
+        assert "immutable" in js.headers["cache-control"]
+        sw = await c.get("/sw.js")
+        assert sw.text == "// sw"
+        assert sw.headers["cache-control"] == "no-cache"
