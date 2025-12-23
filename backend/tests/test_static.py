@@ -1,0 +1,37 @@
+from pathlib import Path
+
+import httpx
+import pytest
+
+from app.config import Settings
+from app.main import create_app
+
+
+@pytest.fixture
+def built(tmp_path: Path) -> Path:
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<!doctype html><title>QueueLess</title>")
+    (tmp_path / "assets" / "app-abc123.js").write_text("console.log(1)")
+    (tmp_path / "sw.js").write_text("// sw")
+    (tmp_path.parent / "secret.txt").write_text("nope")
+    return tmp_path
+
+
+def _client(static_dir: Path | None) -> httpx.AsyncClient:
+    settings = Settings(
+        database_url="postgresql+asyncpg://x:x@localhost/x",
+        redis_url="redis://localhost",
+        jwt_secret="k" * 32,
+        static_dir=str(static_dir) if static_dir else None,
+    )
+    app = create_app(settings)
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t")
+
+
+async def test_spa_routes_get_index(built: Path) -> None:
+    async with _client(built) as c:
+        for path in ("/", "/app/console", "/t/some-token", "/b/demo-city"):
+            r = await c.get(path)
+            assert r.status_code == 200
+            assert "<title>QueueLess</title>" in r.text
+            assert r.headers["cache-control"] == "no-cache"
