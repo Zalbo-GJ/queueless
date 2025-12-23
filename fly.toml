@@ -1,0 +1,42 @@
+# Fly.io config for QueueLess. Not deployed from this repo automatically; see README "Deploy".
+# Secrets (set with `fly secrets set`): QL_DATABASE_URL, QL_REDIS_URL, QL_JWT_SECRET,
+# and optionally QL_VAPID_* (web push) and QL_TWILIO_* (SMS).
+app = "queueless"
+primary_region = "ams"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[deploy]
+  release_command = "alembic upgrade head"
+
+[env]
+  QL_PUBLIC_BASE_URL = "https://queueless.fly.dev"
+  QL_DEMO_ENABLED = "true"
+  # Fly's edge sets this header and strips any client-sent copy, so it is safe to trust.
+  QL_CLIENT_IP_HEADER = "Fly-Client-IP"
+  QL_MAX_SANDBOXES = "50"
+
+[processes]
+  app = "uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips *"
+  worker = "arq app.worker.WorkerSettings"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+  [[http_service.checks]]
+    interval = "15s"
+    timeout = "3s"
+    grace_period = "10s"
+    method = "GET"
+    path = "/api/health"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
+  processes = ["app", "worker"]
