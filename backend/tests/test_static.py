@@ -45,3 +45,12 @@ async def test_real_files_are_served(built: Path) -> None:
         sw = await c.get("/sw.js")
         assert sw.text == "// sw"
         assert sw.headers["cache-control"] == "no-cache"
+
+
+async def test_api_and_ws_paths_are_not_swallowed(built: Path) -> None:
+    async with _client(built) as c:
+        assert (await c.get("/api/health")).json() == {"status": "ok"}
+        r = await c.get("/api/does-not-exist")
+        assert r.status_code == 404
+        assert r.json() == {"detail": "not_found"}
+        assert (await c.get("/ws/nope")).status_code == 404
