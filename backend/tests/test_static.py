@@ -54,3 +54,9 @@ async def test_api_and_ws_paths_are_not_swallowed(built: Path) -> None:
         assert r.status_code == 404
         assert r.json() == {"detail": "not_found"}
         assert (await c.get("/ws/nope")).status_code == 404
+
+
+async def test_no_escape_from_the_static_dir(built: Path) -> None:
+    async with _client(built) as c:
+        r = await c.get("/%2e%2e/secret.txt")
+        assert "nope" not in r.text
