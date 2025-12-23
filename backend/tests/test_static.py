@@ -60,3 +60,8 @@ async def test_no_escape_from_the_static_dir(built: Path) -> None:
     async with _client(built) as c:
         r = await c.get("/%2e%2e/secret.txt")
         assert "nope" not in r.text
+
+
+async def test_off_without_static_dir() -> None:
+    async with _client(None) as c:
+        assert (await c.get("/app/console")).status_code == 404
