@@ -19,6 +19,8 @@ RUN pip install --no-cache-dir . && useradd --system --uid 10001 queueless
 COPY backend/alembic ./alembic
 COPY backend/alembic.ini ./
 COPY --from=web /web/dist ./static
+# Single-container start used by the free Render deploy (render.yaml).
+COPY deploy/render-start.sh ./render-start.sh
 USER queueless
 EXPOSE 8000
 CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]

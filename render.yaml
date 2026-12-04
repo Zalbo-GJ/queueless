@@ -1,0 +1,32 @@
+# Free demo on Render: one Docker web service (API + SPA + arq worker in one container)
+# and a free Key Value (Redis) instance. Postgres comes from Neon's free plan; paste its
+# direct connection string into QL_DATABASE_URL when Render asks for it.
+services:
+  - type: web
+    name: queueless
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerCommand: sh /app/render-start.sh
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: QL_DATABASE_URL
+        sync: false
+      - key: QL_REDIS_URL
+        fromService:
+          type: keyvalue
+          name: queueless-redis
+          property: connectionString
+      - key: QL_JWT_SECRET
+        generateValue: true
+      - key: QL_DEMO_ENABLED
+        value: "true"
+      - key: QL_MAX_SANDBOXES
+        value: "20"
+
+  - type: keyvalue
+    name: queueless-redis
+    plan: free
+    maxmemoryPolicy: noeviction
+    ipAllowList: []
