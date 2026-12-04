@@ -6,6 +6,7 @@ services:
     name: queueless
     runtime: docker
     plan: free
+    region: virginia
     dockerfilePath: ./Dockerfile
     dockerCommand: sh /app/render-start.sh
     healthCheckPath: /api/health
@@ -28,5 +29,6 @@ services:
   - type: keyvalue
     name: queueless-redis
     plan: free
+    region: virginia
     maxmemoryPolicy: noeviction
     ipAllowList: []
