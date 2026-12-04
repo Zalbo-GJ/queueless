@@ -1,16 +1,71 @@
-# QueueLess
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/hero-dark.svg">
+  <img src="docs/hero-light.svg" alt="QueueLess: Live queues for walk-in services: customers join from their phone and get told when to leave home, not just where they are in line." width="100%">
+</picture>
 
-**Know when to leave home, not just where you are in line.**
+<p align="center">
+  <a href="#-quick-start"><img src="https://img.shields.io/badge/Quick_start-30363d?style=for-the-badge" alt="Quick start"></a>
+  <br>
+  <img src="https://img.shields.io/badge/React-20232A?style=flat-square&logo=react&logoColor=61DAFB" alt="React"> <img src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript"> <img src="https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python"> <img src="https://img.shields.io/badge/PostgreSQL-4169E1?style=flat-square&logo=postgresql&logoColor=white" alt="PostgreSQL">
+</p>
 
-Walk-in services (licence offices, passport desks, clinics) make people wait in a room for an unknown amount of time. QueueLess runs the queue live:
+<table>
+  <tr>
+    <td width="50%" valign="top">📱&nbsp; <b>Join from a phone:</b> no app or account; pick a service and get a ticket with a predicted wait range</td>
+    <td width="50%" valign="top">🏠&nbsp; <b>Leave-home time:</b> predicted call time minus travel time, with push or SMS when it's time to set off</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">🧑‍💼&nbsp; <b>Staff console:</b> call, serve, skip and transfer tickets; counters can serve different mixes of services</td>
+    <td width="50%" valign="top">📊&nbsp; <b>Dashboard:</b> throughput, wait times and how accurate the predictions were (% within range)</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">⚡&nbsp; <b>Live everywhere:</b> every queue change goes out over WebSockets through Redis pub-sub</td>
+    <td width="50%" valign="top">🎮&nbsp; <b>One-click demo:</b> a private sandbox service center with two weeks of history and a simulated busy day at 10× speed</td>
+  </tr>
+</table>
 
-- **Customers** join from their phone (no app, no account). They see a predicted wait *range* and a "leave home at HH:MM" time based on their travel time. Push or SMS tells them when to set off and when they're called.
-- **Staff** call, serve, skip and transfer tickets from a console. Several counters can serve different mixes of services.
-- **Owners** see a dashboard of throughput, wait times and how good the predictions were.
+<h3 align="center">📸 Screens</h3>
 
-**Live demo:** _coming soon_ (`https://queueless.fly.dev`). Click **Open live demo** for a private sandbox service center with two weeks of history and a simulated busy day.
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top"><a href="docs/screens/01-landing.jpg"><img src="docs/screens/01-landing.jpg" alt="Landing: The pitch: know when to leave home, with a one-click demo"></a><br><b>Landing</b><br><sub>The pitch: know when to leave home, with a one-click demo</sub></td>
+    <td width="50%" align="center" valign="top"><a href="docs/screens/02-staff-console.jpg"><img src="docs/screens/02-staff-console.jpg" alt="Staff console: Serve the current ticket while the live queue shows each wait range"></a><br><b>Staff console</b><br><sub>Serve the current ticket while the live queue shows each wait range</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top"><a href="docs/screens/03-dashboard.jpg"><img src="docs/screens/03-dashboard.jpg" alt="Dashboard: Throughput, waits and how often predictions landed in range"></a><br><b>Dashboard</b><br><sub>Throughput, waits and how often predictions landed in range</sub></td>
+    <td width="50%" align="center" valign="top"><a href="docs/screens/04-customer-view.jpg"><img src="docs/screens/04-customer-view.jpg" alt="Customer view: Join from a phone, then watch your ticket update live"></a><br><b>Customer view</b><br><sub>Join from a phone, then watch your ticket update live</sub></td>
+  </tr>
+</table>
 
-## Architecture
+<a id="-quick-start"></a>
+
+<details>
+<summary><b>🚀 Quick start</b></summary>
+
+```bash
+docker compose up --build
+```
+
+Opens the app at http://localhost:5173 and API docs at http://localhost:8000/docs. Compose starts Postgres, Redis, the API (runs migrations), the arq worker and Vite.
+
+</details>
+
+<details>
+<summary><b>🧰 Tech stack</b></summary>
+
+| Layer | Tools |
+| --- | --- |
+| Frontend | React 18, TypeScript, Tailwind, TanStack Query, Recharts, Vite |
+| API | FastAPI, SQLAlchemy (asyncpg), Alembic, WebSockets |
+| Jobs | arq worker on Redis: timers, push/SMS, demo simulator |
+| Data | Postgres, Redis |
+| Tests | pytest + testcontainers, Vitest + msw, Playwright E2E, GitHub Actions |
+| Deploy | Docker, Fly.io (app + worker processes) |
+
+</details>
+
+<details>
+<summary><b>🏗️ Architecture</b></summary>
 
 ```mermaid
 flowchart LR
@@ -45,7 +100,10 @@ flowchart LR
 - **Live updates.** Every queue change publishes to Redis. Each WebSocket connection re-sends a fresh snapshot to its clients.
 - **Frontend.** React 18, TypeScript, Tailwind and TanStack Query, built by Vite. In production the API serves the built files and falls back to `index.html` for client routes.
 
-## How prediction works
+</details>
+
+<details>
+<summary><b>📈 How prediction works</b></summary>
 
 Code: `backend/app/prediction/`.
 
@@ -57,7 +115,10 @@ Code: `backend/app/prediction/`.
 4. **The range is shown, not just a number.** Each ticket gets a median (p50) and an 80% band: p10 and p90 = p50 ∓ 1.28·σ. The ticket page shows the band, and **leave at** = predicted call time − travel time − buffer.
 5. **Predictions are graded.** The value predicted at join time is stored on the ticket. The dashboard compares it with the actual wait (mean error, % within range), so the predictor's quality is visible.
 
-## How concurrency is handled
+</details>
+
+<details>
+<summary><b>🔒 How concurrency is handled</b></summary>
 
 Two staff clicking **Call next** at the same moment, or a timer firing while a clerk acts, must never double-serve a ticket.
 
@@ -68,7 +129,10 @@ Two staff clicking **Call next** at the same moment, or a timer firing while a c
 - **Notifications are idempotent.** Partial unique indexes on `(ticket, dedupe_key, channel)` mean a retried job never sends the same alert twice.
 - **Business settings are locked.** Settings writes lock the business row, so a settings save can't clobber the running simulation's state.
 
-## The demo simulation
+</details>
+
+<details>
+<summary><b>🎬 The demo simulation</b></summary>
 
 **Open live demo** builds a private sandbox, "Demo City Service Center", from scratch.
 
@@ -98,7 +162,10 @@ Two staff clicking **Call next** at the same moment, or a timer firing while a c
 - Each IP gets 1 sandbox. A repeat click signs the visitor back into it, matched by an HMAC of the IP, not the raw IP.
 - At most `QL_MAX_SANDBOXES` (50) exist; the oldest is evicted.
 
-## Abuse limits
+</details>
+
+<details>
+<summary><b>🚦 Abuse limits</b></summary>
 
 Per-IP fixed windows in Redis. Over the limit, the API returns `429 {"detail":"rate_limited"}` with `Retry-After`. If Redis is down, the limiter **fails open**: rate limiting never takes the site down.
 
@@ -111,20 +178,10 @@ Per-IP fixed windows in Redis. Over the limit, the API returns `429 {"detail":"r
 
 Behind a proxy, set `QL_CLIENT_IP_HEADER` to the header that proxy sets and strips, for example `Fly-Client-IP`.
 
-## Running locally
+</details>
 
-```bash
-docker compose up --build
-```
-
-| URL | What |
-|---|---|
-| http://localhost:5173 | App (Vite dev server, proxies `/api` and `/ws`) |
-| http://localhost:8000/docs | API docs |
-
-Compose starts Postgres, Redis, the API (runs migrations on start), the arq worker and Vite. The demo is enabled locally.
-
-## Tests
+<details>
+<summary><b>🧪 Tests</b></summary>
 
 **Backend** (Postgres and Redis come up in testcontainers):
 
@@ -150,7 +207,10 @@ cd frontend && npm run e2e
 
 CI (`.github/workflows/ci.yml`) runs all of these, plus a production image build.
 
-## Deploy (Fly.io)
+</details>
+
+<details>
+<summary><b>🚀 Deploy (Fly.io)</b></summary>
 
 The root `Dockerfile` builds the frontend, then a slim Python image that serves it (`QL_STATIC_DIR=/app/static`). `fly.toml` runs two processes from that image, `app` and `worker`, and runs `alembic upgrade head` as the release command.
 
@@ -179,3 +239,7 @@ Optional secrets:
 - SMS: `QL_TWILIO_ACCOUNT_SID`, `QL_TWILIO_AUTH_TOKEN`, `QL_TWILIO_FROM`
 
 `fly postgres attach` sets a `postgres://` `DATABASE_URL`. Set `QL_DATABASE_URL` with the `postgresql+asyncpg://` scheme.
+
+</details>
+
+<p align="right"><sub>Made by <a href="https://github.com/Zalbo-GJ">Zalbo</a> · more projects on my profile</sub></p>
