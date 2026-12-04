@@ -10,8 +10,8 @@ import pytest_asyncio
 from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from testcontainers.community.postgres import PostgresContainer
-from testcontainers.community.redis import RedisContainer
+from testcontainers.postgres import PostgresContainer
+from testcontainers.redis import RedisContainer
 
 from app.auth.routes import slugify
 from app.auth.security import hash_password
